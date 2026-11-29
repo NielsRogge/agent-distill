@@ -163,7 +163,11 @@ def select_rows(
     from datasets import load_dataset
 
     spec = task.dataset
-    rows = [dict(row) for row in load_dataset(spec.repo, split=split, revision=spec.revision)]
+    rows = (
+        [dict(row) for row in spec.loader(split)]
+        if spec.loader is not None
+        else [dict(row) for row in load_dataset(spec.repo, split=split, revision=spec.revision)]
+    )
     keep = spec.train_filter if purpose == "train" and spec.train_filter is not None else spec.filter
     if keep is not None:
         rows = [row for row in rows if keep(row)]

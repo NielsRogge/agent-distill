@@ -152,6 +152,7 @@ class SFTSettings:
 @dataclass
 class MergeSettings:
     method: str = "peft"
+    model_class: str = ""
     image: str = DEFAULT_TRAIN_IMAGE
     flavor: str = "a100-large"
     timeout: str = "2h"

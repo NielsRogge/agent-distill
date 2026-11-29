@@ -196,20 +196,52 @@ def _restore_config_fields(base: Path, output: Path, prefixes: set[str]) -> None
         print(f"restored config fields: {added}", flush=True)
 
 
-def base_snapshot(base_model: str) -> Path:
-    """The base checkpoint's folder: a local directory, or its Hub snapshot (weights and configs only; already cached
-    by `from_pretrained`)."""
+def base_snapshot(base_model: str, revision: str | None = None) -> Path:
+    """The base checkpoint's folder: a local directory, or its Hub snapshot (weights, configs and custom code;
+    already cached by `from_pretrained`)."""
     if Path(base_model).is_dir():
         return Path(base_model)
     from huggingface_hub import snapshot_download
 
-    return Path(snapshot_download(base_model, allow_patterns=["*.safetensors", INDEX, "config.json"]))
+    return Path(
+        snapshot_download(
+            base_model,
+            revision=revision,
+            allow_patterns=[
+                "*.safetensors",
+                INDEX,
+                "config.json",
+                "*.py",
+                "chat_template.jinja",
+                "generation_config.json",
+                "preprocessor_config.json",
+            ],
+        )
+    )
 
 
-def peft_merge(args: argparse.Namespace, snapshot: Path) -> Path:
+def restore_extra_files(base: Path, output: Path) -> list[str]:
+    """Copy custom-code modules (`*.py`) and standalone metadata (`chat_template.jinja`, `generation_config.json`)
+    that `save_pretrained` omits, so a merged custom-code checkpoint boots standalone."""
+    import shutil
+
+    copied: list[str] = []
+    for path in sorted(base.iterdir()):
+        if not path.is_file() or (output / path.name).exists():
+            continue
+        if path.suffix == ".py" or path.name in {"chat_template.jinja", "generation_config.json"}:
+            shutil.copy2(path, output / path.name)
+            copied.append(path.name)
+    if copied:
+        print(f"restored extra base files: {copied}", flush=True)
+    return copied
+
+
+def peft_merge(args: argparse.Namespace, snapshot: Path, student: Any) -> Path:
     import torch
+    import transformers
     from peft import PeftConfig, PeftModel
-    from transformers import AutoModelForImageTextToText, AutoProcessor, AutoTokenizer
+    from transformers import AutoProcessor, AutoTokenizer
 
     configured = str(PeftConfig.from_pretrained(str(snapshot)).base_model_name_or_path).rstrip("/")
     if configured != args.base_model.rstrip("/"):
@@ -218,16 +250,29 @@ def peft_merge(args: argparse.Namespace, snapshot: Path) -> Path:
     output = args.output or Path(tempfile.mkdtemp(prefix="agent-distill-merged-"))
     output.mkdir(parents=True, exist_ok=True)
     dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
-    model = AutoModelForImageTextToText.from_pretrained(
-        args.base_model, torch_dtype=dtype, device_map="auto", low_cpu_mem_usage=True
+    revision = student.revision_of(args.base_model)
+    model_class_name = student.merge.model_class or "AutoModelForImageTextToText"
+    model_class = getattr(transformers, model_class_name)
+    model = model_class.from_pretrained(
+        args.base_model,
+        revision=revision,
+        torch_dtype=dtype,
+        device_map="auto",
+        low_cpu_mem_usage=True,
+        trust_remote_code=True,
     )
     model = PeftModel.from_pretrained(model, str(snapshot)).merge_and_unload(safe_merge=True, progressbar=True)
     model.save_pretrained(output, safe_serialization=True, max_shard_size=args.max_shard_size)
     # Base tensors the model class never loaded (Qwen3.5's MTP head), copied unchanged so vLLM can still use them.
-    restore_base_tensors(base_snapshot(args.base_model), output, adapter_modules(snapshot))
-    AutoTokenizer.from_pretrained(args.base_model).save_pretrained(output)
-    # vLLM initializes Qwen3.5's processor even for text-only requests: keep it so the merged repo boots alone.
-    AutoProcessor.from_pretrained(args.base_model).save_pretrained(output)
+    base = base_snapshot(args.base_model, revision=revision)
+    restore_base_tensors(base, output, adapter_modules(snapshot))
+    restore_extra_files(base, output)
+    AutoTokenizer.from_pretrained(args.base_model, revision=revision, trust_remote_code=True).save_pretrained(output)
+    # vLLM initializes Qwen3.5's processor even for text-only requests; skip for text-only CausalLM checkpoints.
+    if model_class_name != "AutoModelForCausalLM" or (base / "preprocessor_config.json").exists():
+        AutoProcessor.from_pretrained(args.base_model, revision=revision, trust_remote_code=True).save_pretrained(
+            output
+        )
     return output
 
 
@@ -271,7 +316,7 @@ def main(argv: list[str] | None = None) -> None:
 
     snapshot = Path(args.adapter) if Path(args.adapter).is_dir() else Path(snapshot_download(args.adapter))
     if student.merge.method == "peft":
-        output = peft_merge(args, snapshot)
+        output = peft_merge(args, snapshot, student)
     else:
         from agent_distill.hooks import resolve
 
