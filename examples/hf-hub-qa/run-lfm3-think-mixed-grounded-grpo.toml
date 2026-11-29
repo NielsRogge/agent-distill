@@ -22,7 +22,7 @@ collection = "agent-distillation-hf/hub-qa-lfm3-6b0a9eca04b0c6fbf2d136bd"
 raw_logs = false
 
 [grpo]
-timeout = "4h"
+timeout = "6h"
 use_probe = false
 args = [
   "--max-steps", "35",
@@ -32,7 +32,7 @@ args = [
   "--max-completion-length", "8192",
   "--learning-rate", "1e-5",
   "--beta", "0.04",
-  "--save-steps", "10",
+  "--save-steps", "5",
   "--tier-field", "task_tier",
   "--tier-weights", "0:1,1:5",
 ]
@@ -48,4 +48,4 @@ variants = ["grpo"]
 [budget]
 traces_usd = 0
 judge_usd = 8
-gpu_usd = 15
+gpu_usd = 20
