@@ -45,6 +45,14 @@ MODELS = {
         "cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval",
         SFT,
     ),  # run-lfm3-think-mixed-inkling-judged.toml
+    "lfm3-1.7b-mixed-grounded": (
+        "cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval",
+        SFT,
+    ),  # run-lfm3-think-mixed-grounded-judged.toml
+    "lfm3-1.7b-mixed-grounded-grpo": (
+        "cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-judged-pi-160-eval",
+        "episodes/grpo/seed.jsonl",
+    ),  # run-lfm3-think-mixed-grounded-grpo-eval-judged.toml
 }
 QUALITY_PASS = (7 - 1) / (10 - 1)  # judged_rubrics: PASS_SCORE 7 on the 1-10 scale
 REFERENCE_PASS = 2 / 3

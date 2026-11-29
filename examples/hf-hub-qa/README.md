@@ -361,6 +361,36 @@ Published artifacts (all public, scanned with `distill publish`, sessions verifi
 - **Hub QA · Qwen3.5:** adapter [`cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-lora`](https://huggingface.co/agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-lora), factual eval [`cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-eval), judged eval [`cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval) <!-- pragma: allowlist secret -->
 - **Hub QA · LFM3:** adapter [`cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-lora`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-lora), factual eval [`cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-eval), judged eval [`cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval) <!-- pragma: allowlist secret -->
 
+### LFM3-1.7B follow-up: Grounded Mixed SFT (Step 1) and Mixed-Task KL-Anchored GRPO (Step 2)
+
+To test whether LFM3-1.7B could keep factoid-only recipe (a)'s factual accuracy (`366/377`) while pushing open-ended performance past base (`20/51`) without triggering the factual collapse seen in Qwen3.5-4B's open-ended-only GRPO (`361 → 335`), we ran two targeted follow-ups on `lfm3-1.7b` (`pi@1.6.0`):
+
+1. **Step 1 — Strictly tool-grounded mixed SFT (`run-lfm3-think-mixed-grounded.toml`):** same recipe (a) + LFM3 KL replay (`agent-distillation-hf/lfm3-17b-replay-openr1-oasst`), replacing the 203 Inkling open-ended traces with F2's 194 strictly tool-grounded GLM-5.3 open-ended traces (`agent-distillation-hf/cursor-qwen35-4b-think-hf-hub-qa-open-ended-grounded-glm-53-pi-160-traces`, `<= 12` tool calls; 791 total traces, 373 updates on `l40sx1`, held-out KL `0.00269` nats/token).
+2. **Step 2 — Mixed-task on-policy GRPO with KL anchor (`run-lfm3-think-mixed-grounded-grpo.toml`):** merged the Step 1 adapter standalone (`AutoModelForCausalLM` with pinned LFM3 remote code), then ran 35 steps (`4` prompts/step × `4` generations = `560` rollouts, `lr = 1e-5`, Schulman k3 KL penalty `--beta 0.04` via `model.disable_adapter()`) using the synchronous `simple` GRPO backend on `a10g-largex2` over `mixed.py` (1,162 factual + 240 open-ended training prompts weighted ~50/50 via `--tier-field task_tier --tier-weights 0:1,1:5`, delegating directly to `rubrics.py` on factual rows with zero judge calls and `judged_rubrics.py` on open-ended rows). Training held `importance_ratio_mean` in `0.9993–1.0006`, `clip_fraction` `0.20–0.37%`, and `kl_mean = 0.00067` across all 35 steps.
+
+#### Results (first record per question everywhere, `pi@1.6.0`)
+
+| Model | Factual `test` (`n = 377`) | Factual `hf_errors` / `tools` | Open-ended `seed` (`n = 51`) | Open-ended reward | Open-ended `grounded` (unseen/ids) | Open-ended trunc / call-lim | Open-ended wall (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| LFM3-1.7B base (thinking) | `330/377` (87.5%) | 2.19 / 6.14 | `20/51` (39.2%) | 0.711 | 0.951 (`19` unseen) | 1 / 4 | 64.9 |
+| LFM3-1.7B recipe (a) (factual SFT) | **`366/377` (97.1%)** | 0.38 / 4.06 | `12/51` (23.5%) | 0.616 | 0.918 (`22` unseen) | 0 / 2 | 48.2 |
+| LFM3-1.7B mixed-Inkling SFT | `352/377` (93.4%) | 0.23 / 4.25 | `20/51` (39.2%) | 0.634 | 0.824 (`33` unseen) | 5 / 3 | 66.2 |
+| **LFM3-1.7B Step 1: grounded mixed SFT** | **`364/377` (96.6%)** | **0.20 / 4.12** | `21/51` (41.2%) | 0.623 | 0.791 (`144/547`) | 6 / 3 | 86.5 |
+| **LFM3-1.7B Step 2: + mixed KL-GRPO** | `356/377` (94.4%) | **0.19 / 4.09** | **`22/51` (43.1%)** | **0.683** | **0.915 (`43/528`)** | **3 / 1** | **60.2** |
+| Qwen3.5-4B F2 grounded SFT (4B ref.) | `366/377` (97.1%) | 0.33 / 4.49 | `36/51` (70.6%) | — | — | — | — |
+
+Key paired findings (exact McNemar tests):
+- **Step 1 completely eliminates mixed-Inkling's factual regression and is the strongest all-rounder for LFM3-1.7B.** On factual `test` (`n = 377`), Step 1 reaches **364/377 (96.6%)**, significantly beating mixed-Inkling (`352/377`, `19/7`, `p = 0.029`) and base (`330/377`, `42/8`, `p = 1.2e-6`), while statistically tying factoid-only LFM3 recipe (a) (`366/377`, `8/10`, `p = 0.82`) and 4B Qwen3.5-4B F2 (`366/377`, `8/10`, `p = 0.82`). On open-ended `seed` (`n = 51`), Step 1 scores **21/51 (41.2%)**, significantly beating factoid-only recipe (a) (`12/51`, `10/1`, `p = 0.012`) with `0` reasoning leaks.
+- **Step 2's mixed-task KL-anchored GRPO fixes on-policy grounding and runaway loops while bounding factual drift.** Open-ended reaches **22/51 (43.1%)** (`16/6`, `p = 0.052` vs. recipe (a); `9/8`, `p = 1.0` vs. Step 1), lifting mean open-ended reward (`0.623 → 0.683`), judge quality (`0.536 → 0.556`), and grounding (`0.791 → 0.915`, slashing unseen IDs from `144/547` to `43/528`), while halving output-limit truncations (`6 → 3`), cutting call-limit hits (`3 → 1`), and cutting mean wall-clock time by 30% (`86.5s → 60.2s`). Mixing factual + open-ended prompts with `beta = 0.04` kept factual drift to a non-significant `-8` vs. Step 1 (`356/377` vs. `364/377`, `5/13`, `p = 0.096`; vs. Qwen3.5-4B F3's `-26` collapse without factual prompts or KL).
+- **Remaining 1.7B open-ended bottleneck is capacity, not grounding or loops:** after GRPO, `17/29` primary failures (`24/29` any) are pure `judge quality (weakest: correctness)` rather than format, grounding, or truncation errors.
+
+Spend & published artifacts (**$21.65 GPU** exact runtime × HF Jobs rates + **~$3.50 Gemini judge** across ~385 judged rollouts; **$0** teacher spend):
+- **Step 1 (`l40sx1` $1.80/h SFT, `l4x1` $0.80/h eval):** SFT smoke 2.9 min ($0.09) + full SFT 183.9 min ($5.52) + 377-factual eval 41.2 min ($0.55) + 51-judged eval 25.3 min ($0.34) = **$6.50 GPU**.
+- **Step 2 (`a10g-largex2` $3.00/h GRPO, `l4x1` $0.80/h merges & eval):** SFT merge 1.8 min ($0.02) + 2-step GRPO smoke 12.0 min ($0.60) + 35-step GRPO 274.5 min ($13.72) + GRPO merge 2.0 min ($0.03) + 377-factual eval 39.0 min ($0.52) + 51-judged eval 20.0 min ($0.27) = **$15.15 GPU**.
+- **Hub QA · LFM3** (all public, scanned with `distill publish`, sessions verified in Data Studio):
+  - Step 1: adapter [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora), factual eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-eval), judged eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval) <!-- pragma: allowlist secret -->
+  - Step 2: SFT merged [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-sft-merged`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-sft-merged), GRPO adapter [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-lora`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-lora), GRPO merged [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-merged`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-merged), factual eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-facts-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-facts-pi-160-eval), judged eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-judged-pi-160-eval) <!-- pragma: allowlist secret -->
+
 ## Running it
 
 ```bash
@@ -405,6 +435,15 @@ uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-inkling.toml --dry-ru
 uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-inkling-judged.toml --dry-run
 uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model qwen3.5-4b-mixed-inkling
 uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model lfm3-1.7b-mixed-inkling
+
+# LFM3-1.7B follow-ups: grounded mixed SFT (Step 1) and mixed-task KL-anchored GRPO (Step 2)
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-judged.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo-eval-facts.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo-eval-judged.toml --dry-run
+uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model lfm3-1.7b-mixed-grounded
+uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model lfm3-1.7b-mixed-grounded-grpo
 
 # Follow-up 1: prompt-only strict-grounding ablation on the mixed SFT adapter
 uv run distill run examples/hf-hub-qa/run-think-mixed-judged-grounded.toml --dry-run
