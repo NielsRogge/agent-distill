@@ -160,14 +160,13 @@ def select_rows(
     seeded sample, a shard, and `start`/`limit` (or explicit row ids)."""
     import random
 
-    from datasets import load_dataset
-
     spec = task.dataset
-    rows = (
-        [dict(row) for row in spec.loader(split)]
-        if spec.loader is not None
-        else [dict(row) for row in load_dataset(spec.repo, split=split, revision=spec.revision)]
-    )
+    if spec.loader is not None:
+        rows = [dict(row) for row in spec.loader(split)]
+    else:
+        from datasets import load_dataset
+
+        rows = [dict(row) for row in load_dataset(spec.repo, split=split, revision=spec.revision)]
     keep = spec.train_filter if purpose == "train" and spec.train_filter is not None else spec.filter
     if keep is not None:
         rows = [row for row in rows if keep(row)]
