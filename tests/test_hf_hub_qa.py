@@ -232,3 +232,68 @@ def test_cli_error_and_skill_metrics(monkeypatch):
     events[0] = ToolEvent(**events[0], success=True)
     result = score_fact(monkeypatch, "`Qwen/Qwen3.5-9B` is licensed Apache 2.0.", events)
     assert result.scores["hf_errors"] == 2.0 and result.scores["read_skill"] == 1.0 and result.passed
+
+
+def test_mixed_task_rubric_parity_and_loader(monkeypatch):
+    from agent_distill.stages.eval import select_rows
+    from agent_distill.task import DatasetSpec, Task, load_task
+
+    mixed = load_task(Path("examples/hf-hub-qa/mixed.py"))
+    factual_row = {**FACT_ROW, "task_kind": "factual", "task_tier": 0}
+    open_row = {
+        "question_id": "oe-1",
+        "question": "What are trending models?",
+        "reference": "null",
+        "task_kind": "open_ended",
+        "task_tier": 1,
+    }
+
+    # Factual row: identical passed & reward to task.py and NEVER invokes the judge.
+    async def fail_judge(prompt, images):
+        raise AssertionError("judge must not be called on factual rows")
+
+    ep_fact = Episode(
+        task=mixed.name,
+        row_id=factual_row["question_id"],
+        harness="pi",
+        harness_version="1.6.0",
+        model="m",
+        answer="`Qwen/Qwen3.5-9B` is licensed Apache 2.0.",
+        tool_events=[INFO],
+    )
+    mixed_fact = mixed.rubrics.score(
+        episode_context(ep_fact, factual_row, judge=fail_judge),
+        mode="train",
+    )
+    direct_fact = score_fact(monkeypatch, "`Qwen/Qwen3.5-9B` is licensed Apache 2.0.", [INFO])
+    assert mixed_fact.passed == direct_fact.passed
+    assert abs((mixed_fact.reward or 0.0) - (direct_fact.reward or 0.0)) < 1e-9
+
+    # Open-ended row: identical passed & reward to judged.py.
+    async def good_judge(prompt, images):
+        return "correctness: 9\nrelevance: 9\ncompleteness: 8\nclarity: 9\nSCORE: 9"
+
+    ep_open = Episode(
+        task=mixed.name,
+        row_id=open_row["question_id"],
+        harness="pi",
+        harness_version="1.6.0",
+        model="m",
+        answer="Top model is `Qwen/Qwen3.5-9B`.",
+        tool_events=[INFO],
+    )
+    mixed_open = mixed.rubrics.score(episode_context(ep_open, open_row, judge=good_judge), mode="train")
+    direct_open = TASK.rubrics.score(episode_context(ep_open, open_row, judge=good_judge), mode="train")
+    assert mixed_open.passed == direct_open.passed is True
+    assert abs((mixed_open.reward or 0.0) - (direct_open.reward or 0.0)) < 1e-9
+
+    # DatasetSpec.loader works through select_rows.
+    custom = Task(
+        name="custom",
+        dataset=DatasetSpec(repo="local", loader=lambda split: [{"question_id": f"{split}-1", "question": "q"}]),
+        prompt=lambda r: r["question"],
+        answer=mixed.answer,
+        rubrics=mixed.rubrics,
+        row_id=lambda r: r["question_id"],
+    )
+    assert select_rows(custom, "train", purpose="train") == [{"question_id": "train-1", "question": "q"}]
