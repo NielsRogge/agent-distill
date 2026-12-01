@@ -38,6 +38,7 @@ MODELS = {
     "lfm3-1.7b": (f"lfm3-17b-{JUDGED}", BASE),  # run-lfm3-judged.toml
     "lfm3-1.7b-recipe-a": (f"lfm3-17b-think-sft-{JUDGED}", SFT),  # run-lfm3-think-judged.toml
     "qwen3.5-9b-think": (f"qwen35-9b-think-{JUDGED}", BASE),  # run-qwen35-9b-think-judged.toml
+    "f2-grounded-same-day": (f"qwen35-9b-think-{JUDGED}", SFT),  # F2 re-run next to the 9B (same Hub day)
     # The grounded mixed 4B student F2 (run-think-mixed-grounded-judged.toml). Not named qwen-*, so the difficulty
     # buckets keep the 5 students the Inkling analysis used.
     "f2-grounded": ("cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval", SFT),

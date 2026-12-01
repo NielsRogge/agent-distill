@@ -1,6 +1,6 @@
 # Base Qwen3.5-9B, thinking on (`qwen3.5-9b-think`), on the 51 open-ended Hub questions (`judged.py`), scored by live
 # Hub references and the Gemini judge, with run-inkling-judged.toml's settings (600 s, 20 tool calls, 4 concurrent
-# episodes). The teacher-candidate check of run-qwen35-9b-think.toml; results: README.
+# episodes). The teacher-candidate check of run-qwen35-9b-think.toml, next to a same-day F2 re-run; results: README.
 #
 #   distill run examples/hf-hub-qa/run-qwen35-9b-think-judged.toml --dry-run
 task = "judged.py"
@@ -22,9 +22,15 @@ limit = 51
 concurrency = 4
 timeout = 600
 max_tool_calls = 20
-variants = ["base"]
+
+[eval.models]
+base = "Qwen/Qwen3.5-9B"
+# The grounded mixed 4B student F2 (run-think-mixed-grounded-judged.toml), re-run on the same day as the 9B: the live
+# Hub references and the judge drift between days (README: the teacher re-run flipped 14 of 51 rows), so `episodes/sft`
+# here is the 4B F2 adapter, not a 9B adapter.
+sft = "Qwen/Qwen3.5-4B+agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora"
 
 [budget]
 traces_usd = 0
 judge_usd = 5
-gpu_usd = 12
+gpu_usd = 20  # two A100 jobs ($2.50/h), 4 h worst case each
