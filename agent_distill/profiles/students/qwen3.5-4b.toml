@@ -2,3 +2,8 @@
 # on H200 / 2x H200 with TRL's HarnessAsyncGRPOTrainer).
 name = "qwen3.5-4b"
 model = "Qwen/Qwen3.5-4B"
+
+[serve]
+# vLLM 0.34.0: what the published Qwen3.5-4B think evaluations were actually served with (the job image's vLLM,
+# before the stages ran the pinned one, PR #39). The library default (0.33.0) stays for the 9B profiles.
+vllm_version = "0.34.0"

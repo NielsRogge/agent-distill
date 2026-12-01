@@ -7,4 +7,7 @@ name = "qwen3.5-4b-nothink"
 model = "Qwen/Qwen3.5-4B"
 
 [serve]
+# vLLM 0.34.0: what the published Qwen3.5-4B think evaluations were actually served with (the job image's vLLM,
+# before the stages ran the pinned one, PR #39). The library default (0.33.0) stays for the 9B profiles.
+vllm_version = "0.34.0"
 vllm_extra_args = "--default-chat-template-kwargs '{\"enable_thinking\": false}'"

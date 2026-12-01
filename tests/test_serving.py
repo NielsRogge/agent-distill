@@ -207,11 +207,11 @@ def test_jobs_install_the_pin_and_never_name_a_path_vllm() -> None:
     run = pipeline.make_run(load_run(EXAMPLES / "hf-hub-qa" / "run-think-mixed-grounded.toml"))
     jobs = [*pipeline.eval_jobs(run, "R"), *pipeline.probe_jobs(run, "R")]
     for job in jobs:
-        assert "'vllm==0.33.0'" in job.command or "vllm==0.33.0" in job.command
+        assert "vllm==0.34.0" in job.command  # the Qwen3.5-4B profiles' pin
         assert "--vllm-binary" not in job.command and "command -v vllm" not in job.command
         assert serving.MISMATCH_FLAG not in job.command
     (replay,) = pipeline.replay_jobs(run, "R")
-    assert "--vllm-version 0.33.0" in replay.command
+    assert "--vllm-version 0.34.0" in replay.command
 
 
 def test_the_mismatch_override_reaches_every_serving_job_and_the_manifest() -> None:
@@ -223,7 +223,7 @@ def test_the_mismatch_override_reaches_every_serving_job_and_the_manifest() -> N
     assert all(serving.MISMATCH_FLAG in job.command for job in built)
     manifest = pipeline.serving_manifest(run)
     assert manifest["allow_vllm_mismatch"] is True
-    assert manifest["student"] == {"profile": "qwen3.5-4b-think", "vllm_pin": "0.33.0", "image": "huggingface/trl"}
+    assert manifest["student"] == {"profile": "qwen3.5-4b-think", "vllm_pin": "0.34.0", "image": "huggingface/trl"}
     assert pipeline.overrides(pipeline.parse_args(["run.toml", "--allow-vllm-mismatch"]))["allow_vllm_mismatch"]
 
 

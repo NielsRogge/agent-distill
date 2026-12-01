@@ -45,7 +45,8 @@ One managed Inference Endpoint serves both adapters as LoRA modules on the base 
 
 - `huggingface/qwen35-4b-think-hub-qa-race`
 - one NVIDIA L4 (aws us-east-1), $0.80/h while up
-- vLLM 0.33.0 (the profile's version), with the `eval` stage's serving arguments plus two speed-ups that keep
+- vLLM 0.34.0 (the profile's version; an endpoint deployed while the profile pinned 0.33.0 keeps it until
+  `deploy.py endpoint --update`), with the `eval` stage's serving arguments plus two speed-ups that keep
   the sampling distribution, set in `[endpoint] serve`:
   - CUDA graphs (`enforce_eager = false`);
   - speculative decoding with Qwen3.5's own MTP head (`--speculative-config {"method": "qwen3_5_mtp",

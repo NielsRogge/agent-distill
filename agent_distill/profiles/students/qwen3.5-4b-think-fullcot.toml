@@ -6,6 +6,9 @@ name = "qwen3.5-4b-think-fullcot"
 model = "Qwen/Qwen3.5-4B"
 
 [serve]
+# vLLM 0.34.0: what the published Qwen3.5-4B think evaluations were actually served with (the job image's vLLM,
+# before the stages ran the pinned one, PR #39). The library default (0.33.0) stays for the 9B profiles.
+vllm_version = "0.34.0"
 reasoning_parser = "qwen3"
 max_output_tokens = 8192
 generation_config = { temperature = 0.6, top_p = 0.95, top_k = 20 }
