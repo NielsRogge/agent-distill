@@ -1,12 +1,12 @@
-"""Analyse a model (base Inkling-2-Mini by default, or LFM3-1.7B base / recipe (a)) on the 51 open-ended judged
-questions (`judged.py`) against the published records.
+"""Analyse a model (base Inkling-2-Mini by default, LFM3-1.7B base / recipe (a), or base Qwen3.5-9B) on the 51
+open-ended judged questions (`judged.py`) against the published records.
 
 First record per row everywhere. Paired comparisons are exact McNemar tests on the 51 shared rows, against the Qwen and
 teacher baselines and the other models of `MODELS` (those not yet published show as unavailable). Also checks whether
 the model fails the questions the Qwen students fail (per-question difficulty = baselines that fail it). Prints a JSON
 report.
 
-    uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py [--model lfm3-1.7b]
+    uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py [--model lfm3-1.7b | qwen3.5-9b-think]
 """
 
 from __future__ import annotations
@@ -37,6 +37,10 @@ MODELS = {
     "inkling-2-mini-8k": (f"inkling-2-mini-8k-{JUDGED}", BASE),
     "lfm3-1.7b": (f"lfm3-17b-{JUDGED}", BASE),  # run-lfm3-judged.toml
     "lfm3-1.7b-recipe-a": (f"lfm3-17b-think-sft-{JUDGED}", SFT),  # run-lfm3-think-judged.toml
+    "qwen3.5-9b-think": (f"qwen35-9b-think-{JUDGED}", BASE),  # run-qwen35-9b-think-judged.toml
+    # The grounded mixed 4B student F2 (run-think-mixed-grounded-judged.toml). Not named qwen-*, so the difficulty
+    # buckets keep the 5 students the Inkling analysis used.
+    "f2-grounded": ("cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval", SFT),
 }
 QUALITY_PASS = (7 - 1) / (10 - 1)  # judged_rubrics: PASS_SCORE 7 on the 1-10 scale
 REFERENCE_PASS = 2 / 3
