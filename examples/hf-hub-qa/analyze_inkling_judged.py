@@ -42,6 +42,7 @@ MODELS = {
     # Through Inference Providers (run-qwen35-*-judged.toml), teacher records
     "qwen3.5-397b-a17b": ("qwen35-397b-a17b-hf-hub-qa-judged-pi-160-eval", "episodes/teacher/seed.jsonl"),
     "qwen3.5-35b-a3b": ("qwen35-35b-a3b-hf-hub-qa-judged-pi-160-eval", "episodes/teacher/seed.jsonl"),
+    "qwen3.5-27b": ("qwen35-27b-hf-hub-qa-judged-pi-160-eval", "episodes/teacher/seed.jsonl"),
     # The grounded mixed 4B student F2 (run-think-mixed-grounded-judged.toml). Not named qwen-*, so the difficulty
     # buckets keep the 5 students the Inkling analysis used.
     "f2-grounded": ("cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval", SFT),
