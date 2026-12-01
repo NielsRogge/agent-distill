@@ -98,7 +98,7 @@ class Teacher:
 class ServeSettings:
     image: str = DEFAULT_TRAIN_IMAGE
     vllm: str = "pep723"  # "pep723": install vllm==vllm_version; "image": use the image's `vllm`
-    vllm_version: str = "0.33.0"
+    vllm_version: str = "0.34.0"  # the version the Qwen3.5 evaluations published before PR #39 were served with
     flavor: str = "h200"
     timeout: str = "4h"
     deps: list[str] = field(default_factory=list)
@@ -433,6 +433,9 @@ class RunConfig:
     grpo: GRPORun = field(default_factory=GRPORun)
     budget: Budget = field(default_factory=Budget)
     repos: dict[str, str] = field(default_factory=dict)  # override any artifact repo by suffix: {"eval": "..."}
+    # Serve even when a job's vLLM is not its profile's `[serve] vllm_version` (`distill run --allow-vllm-mismatch`):
+    # the stages warn, and record the override in the manifest and in every episode's metadata.
+    allow_vllm_mismatch: bool = False
     profiles: list[str] = field(default_factory=list)  # extra profile folders, relative to the run.toml
     base_dir: str = "."  # where the run.toml lives (relative paths resolve against it)
 

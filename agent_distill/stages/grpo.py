@@ -40,12 +40,13 @@ from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
+from agent_distill import serving
 from agent_distill.hub_collection import join_collection
 
 logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("agent-distill-grpo")
 
-VLLM_VERSION = "0.33.0"
+VLLM_VERSION = "0.34.0"  # the pipeline passes the profile's pin
 POLICY = "policy"
 QWEN35_LANGUAGE_LORA_REGEX = (
     r".*language_model.*\.(down_proj|gate_proj|in_proj_a|in_proj_b|in_proj_qkv|in_proj_z|k_proj|o_proj|out_proj|"
@@ -513,11 +514,13 @@ def check_harness(args: argparse.Namespace) -> None:
 # --------------------------------------------------------------------------------------------------
 
 
-def vllm_command(args: argparse.Namespace, student: Any) -> list[str]:
+def vllm_command(args: argparse.Namespace, student: Any, binary: str = "") -> list[str]:
+    """`binary` is the checked explicit binary (`serving.prepare`), else `uvx` runs `vllm==--vllm-version`."""
     serve = student.serve
+    binary = binary or args.vllm_binary
     launcher = (
-        [args.vllm_binary]
-        if args.vllm_binary
+        [binary]
+        if binary
         else [shutil.which("uvx") or "uvx", "--python", "3.12", "--from", f"vllm=={args.vllm_version}", "vllm"]
     )
     command = [
@@ -556,8 +559,8 @@ def vllm_command(args: argparse.Namespace, student: Any) -> list[str]:
     return command
 
 
-def start_vllm(args: argparse.Namespace, student: Any) -> subprocess.Popen:
-    command = vllm_command(args, student)
+def start_vllm(args: argparse.Namespace, student: Any, binary: str = "") -> subprocess.Popen:
+    command = vllm_command(args, student, binary)
     env = {
         **os.environ,
         "CUDA_VISIBLE_DEVICES": args.vllm_device,
@@ -1017,6 +1020,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--vllm-binary", default="")
     parser.add_argument("--vllm-version", default=VLLM_VERSION)
     parser.add_argument("--vllm-extra-args", default="")
+    parser.add_argument(serving.MISMATCH_FLAG, action="store_true",
+                        help="Serve rollouts even when vLLM is not the pinned version (warns; logged)")  # fmt: skip
     parser.add_argument("--cache", type=Path, default=Path(tempfile.gettempdir()) / "agent-distill-cache")
     parser.add_argument("--judge", default="", help="Judge profile of the reward's judge rubrics (default: the task's)")
     parser.add_argument("--bill-to", default="", help="HF organization billed for a router judge")
@@ -1061,10 +1066,18 @@ def main(argv: list[str] | None = None) -> None:
     from agent_distill.harnesses.base import load_harness
 
     load_harness(load_profile("harnesses", args.harness, args.profiles)).install(args.cache)
-    vllm = start_vllm(args, student)
+    # The pinned vLLM: `uvx --from vllm==<pin>` pins it itself; an explicit binary (`vllm = "image"` profiles) is
+    # checked before it starts. Either way the server's /version is checked once it is up.
+    runtime = None
+    if args.vllm_binary:
+        runtime = serving.prepare(student.serve, args.vllm_binary, allow_mismatch=args.allow_vllm_mismatch)
+    pin = runtime.pin if runtime is not None else args.vllm_version
+    vllm = start_vllm(args, student, runtime.binary if runtime is not None else "")
     try:
-        wait_for_vllm(f"http://127.0.0.1:{args.vllm_port}", vllm)
-        print("[launch] vLLM ready", flush=True)
+        url = f"http://127.0.0.1:{args.vllm_port}"
+        wait_for_vllm(url, vllm)
+        runtime = serving.confirm(runtime, pin, url, allow_mismatch=args.allow_vllm_mismatch)
+        print(f"[launch] vLLM ready ({runtime.id}, profile pin: {runtime.pin})", flush=True)
         env = {**os.environ, "CUDA_VISIBLE_DEVICES": args.train_device}
         env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
         child = [arg for arg in argv if arg != "--launch"]

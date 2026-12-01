@@ -7,4 +7,8 @@ name = "qwen3.5-4b-nothink"
 model = "Qwen/Qwen3.5-4B"
 
 [serve]
+# vLLM 0.34.0. Before PR #39, evaluations served the job image's vLLM, not the 0.33.0 pin of the time: the published
+# Qwen3.5 tables (checked in their job logs) ran 0.34.0, the huggingface/trl 1.19.0 image's, while GRPO rollouts,
+# replay pools and CoT-proxy annotations ran the 0.33.0 pin. From PR #39 on, every stage serves this pin.
+vllm_version = "0.34.0"
 vllm_extra_args = "--default-chat-template-kwargs '{\"enable_thinking\": false}'"

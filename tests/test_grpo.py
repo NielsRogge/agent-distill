@@ -103,7 +103,7 @@ def test_vllm_command_for_rollouts():
     command = grpo.vllm_command(args, load_profile("students", "qwen3.5-4b"))
     assert "--return-tokens-as-token-ids" in command and "processed_logprobs" in command
     assert "--weight-transfer-config" in command and "--enable-lora" in command and "--language-model-only" in command
-    assert command[:5] == ["uvx", "--python", "3.12", "--from", "vllm==0.33.0"] or command[0].endswith("uvx")
+    assert command[:5] == ["uvx", "--python", "3.12", "--from", "vllm==0.34.0"] or command[0].endswith("uvx")
 
 
 def test_lora_targets_splits_comma_separated_list_and_keeps_regex():

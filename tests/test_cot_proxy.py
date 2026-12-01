@@ -278,7 +278,7 @@ def test_pipeline_builds_annotate_replay_and_recipe_sft_jobs():
     assert args.index("--summaries-repo") < args.index("--think-target")  # the run's own args come last
     (ann,) = pipeline.annotate_jobs(run, "R")
     assert "agent_distill.stages.annotate" in ann.command and "Qwen/Qwen3-4B-Instruct-2507" in ann.command
-    assert "vllm==0.33.0" in ann.command and ann.flavor == "h200"
+    assert "vllm==0.34.0" in ann.command and ann.flavor == "h200"  # the student profile's pin
     (rep,) = pipeline.replay_jobs(run, "R")
     assert "--output-repo org/qwen35-4b-replay" in rep.command and "--size 1000 --heldout 100" in rep.command
     assert "--student qwen3.5-4b-think" in rep.command

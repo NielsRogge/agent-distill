@@ -24,6 +24,7 @@ import random
 from pathlib import Path
 from typing import Any
 
+from agent_distill import serving
 from agent_distill.config import load_profile
 from agent_distill.credentials import record_line
 from agent_distill.hub_collection import join_collection
@@ -86,6 +87,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--collection", default="")
     parser.add_argument("--collection-note", default="")
     parser.add_argument("--dry-run", action="store_true", help="Sample and render the prompts only")
+    parser.add_argument("--vllm-version", default="",
+                        help="The pinned vLLM version ('image': the image's own; default: the student profile's pin), "
+                             "checked before loading the model")  # fmt: skip
+    parser.add_argument(serving.MISMATCH_FLAG, action="store_true",
+                        help="Run even when vLLM is not --vllm-version (warns; recorded in the manifest)")  # fmt: skip
     return parser.parse_args(argv)
 
 
@@ -110,6 +116,8 @@ def main(argv: list[str] | None = None) -> None:
         print(rendered[0], flush=True)
         return
 
+    runtime = serving.check_imported(args.vllm_version or serving.pin_of(student.serve),
+                                     allow_mismatch=args.allow_vllm_mismatch)  # fmt: skip
     from vllm import LLM, SamplingParams
     from vllm.inputs import TokensPrompt
 
@@ -141,6 +149,7 @@ def main(argv: list[str] | None = None) -> None:
                 "top_p": args.top_p, "top_k": args.top_k, "seed": args.seed,
                 "finished": sum(s["finish_reason"] == "stop" for s in samples),
                 "completion_tokens": sum(len(s["completion_ids"]) for s in samples)}  # fmt: skip
+    manifest["vllm"] = runtime.metadata()
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     print(json.dumps(manifest), flush=True)
     if args.output_repo:

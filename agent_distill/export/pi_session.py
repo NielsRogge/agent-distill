@@ -249,6 +249,9 @@ def annotate_native_session(
                          "task": episode.task, "row_id": episode.row_id, "model": episode.model})  # fmt: skip
         if episode.metadata.get("mcp"):  # the pinned MCP servers (URL, version, tools digest) next to the harness
             lines[0]["mcp"] = episode.metadata["mcp"]
+        for key in ("vllm_version", "vllm_pin", "vllm_mismatch_allowed"):  # the serving vLLM, next to the harness
+            if key in episode.metadata:
+                lines[0][key] = episode.metadata[key]
     entries = [line for line in lines[1:] if line.get("id")]
     last = entries[-1] if entries else None
     stamp = (last or {}).get("timestamp") or (lines[0].get("timestamp") if lines else None)
