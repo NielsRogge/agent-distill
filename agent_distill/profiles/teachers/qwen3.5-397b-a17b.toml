@@ -15,3 +15,8 @@ notes = "candidate on-policy teacher for Qwen3.5-4B (examples/hf-hub-qa*/run-qwe
 [price]  # USD per 1M tokens: DeepInfra on the router (2026-12-01; cached input $0.22)
 input = 0.45
 output = 3.0
+
+[traces]
+# CPU XL (1,000 GB disk, $1.00/h): Qwen3.5 agents count files with real `hf download`s of whole repos (GGUF
+# included), which overflowed cpu-upgrade's 50 GB and got the 35B-A3B CLI eval evicted after 21 episodes (2026-12-01).
+flavor = "cpu-xl"
