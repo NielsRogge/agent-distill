@@ -1,0 +1,30 @@
+# Base Qwen3.5-9B, thinking on (`qwen3.5-9b-think`), on the 51 open-ended Hub questions (`judged.py`), scored by live
+# Hub references and the Gemini judge, with run-inkling-judged.toml's settings (600 s, 20 tool calls, 4 concurrent
+# episodes). The teacher-candidate check of run-qwen35-9b-think.toml; results: README.
+#
+#   distill run examples/hf-hub-qa/run-qwen35-9b-think-judged.toml --dry-run
+task = "judged.py"
+teacher = "glm-5.3"  # names the run family; not evaluated here
+student = "qwen3.5-9b-think"
+harness = "pi@1.6.0"
+name = "qwen35-9b-think-hf-hub-qa-judged-glm-53-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["seed"]
+limit = 51
+concurrency = 4
+timeout = 600
+max_tool_calls = 20
+variants = ["base"]
+
+[budget]
+traces_usd = 0
+judge_usd = 5
+gpu_usd = 10
