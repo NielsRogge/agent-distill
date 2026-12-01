@@ -37,4 +37,4 @@ sft = "Qwen/Qwen3.5-4B+agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-
 [budget]
 traces_usd = 0
 judge_usd = 0
-gpu_usd = 15  # two L40S jobs ($1.80/h each), 4 h worst case each
+gpu_usd = 20  # two A100 jobs ($2.50/h each), 4 h worst case each

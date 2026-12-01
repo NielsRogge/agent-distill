@@ -5,15 +5,17 @@
 # Evaluated as a candidate on-policy distillation teacher for the 4B student (same tokenizer, served locally):
 # examples/hf-hub-qa/run-qwen35-9b-think*.toml and examples/hf-hub-qa-mcp/run-qwen35-9b-think.toml.
 #
-# Serving: one L40S (48 GB) is the smallest flavor that fits. The BF16 checkpoint is 19.3 GB (9.65B parameters, text
-# weights only are loaded); A10G/L4 (24 GB) leave no room for the KV cache at a 65,536-token context, while Qwen3.5's
-# hybrid attention (gated DeltaNet plus one full-attention layer in four) keeps the cache small on 48 GB. CUDA graphs
-# are on (`enforce_eager = false`): eval decoding is a few concurrent streams, where graphs speed up decoding most.
+# Serving: the BF16 checkpoint is 19.3 GB (9.65B parameters, text weights only are loaded); A10G/L4 (24 GB) leave no
+# room for the KV cache at a 65,536-token context. Qwen3.5's hybrid attention (gated DeltaNet plus one full-attention
+# layer in four: 32 KB of KV cache per token) keeps the cache small, so one L40S (48 GB, $1.80/h) is the smallest
+# flavor that fits; set `flavor = "l40sx1"` where it is available. L40S had no capacity for 30+ minutes on 2026-12-01,
+# so the profile uses one A100 (80 GB, $2.50/h), the next flavor that fits. CUDA graphs are on (`enforce_eager =
+# false`): eval decoding is a few concurrent streams, where graphs speed up decoding most.
 name = "qwen3.5-9b-think"
 model = "Qwen/Qwen3.5-9B"
 
 [serve]
-flavor = "l40sx1"
+flavor = "a100-large"
 reasoning_parser = "qwen3"
 enforce_eager = false
 max_output_tokens = 8192

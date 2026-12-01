@@ -29,4 +29,4 @@ variants = ["base"]
 [budget]
 traces_usd = 0
 judge_usd = 0
-gpu_usd = 10  # one L40S ($1.80/h), 4 h worst case
+gpu_usd = 12  # one A100 ($2.50/h), 4 h worst case

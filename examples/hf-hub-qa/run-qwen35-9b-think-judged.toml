@@ -27,4 +27,4 @@ variants = ["base"]
 [budget]
 traces_usd = 0
 judge_usd = 5
-gpu_usd = 10
+gpu_usd = 12
