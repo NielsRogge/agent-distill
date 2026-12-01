@@ -342,6 +342,17 @@ class Harness(Protocol):
 - **Pinned versions.** Every binary or package is downloaded at the pinned version into a per-run cache and
   its `--version` is checked. `harness@version` is recorded in every manifest, record, session header and
   card. Rescoring across versions prints a warning.
+- **Pinned vLLM** (`agent_distill.serving`). The same rule holds for the serving engine: a profile's `[serve]
+  vllm_version` is installed next to the stage's Python, and the stage runs that binary by its path, never a `vllm`
+  found on the PATH (the default `huggingface/trl` image puts its own, unpinned vLLM first there). Profiles with
+  `vllm = "image"` (vendor images) serve the image's vLLM, passed by path.
+  - Before starting the server, the stage checks the binary's real version against the pin and refuses on a
+    mismatch unless `--allow-vllm-mismatch` (`distill run --allow-vllm-mismatch`, or `allow_vllm_mismatch` in a
+    run.toml) is passed; once the server is up, its `/version` must agree. GRPO's `uvx --from vllm==<pin>` and
+    the offline `replay` / `annotate` stages are checked the same way.
+  - The version that served (`vllm_version`, `vllm_pin`, and `vllm_mismatch_allowed` when the override was used)
+    is in every episode's metadata and Pi session header (students and self-served teachers), the stage summaries
+    and the dataset card. The run manifest records each profile's pin and whether the override is on.
 - **No mixing of versions.**
   - Repo names contain the harness and its version.
   - The `sft` stage refuses traces from different `harness@version` pairs.

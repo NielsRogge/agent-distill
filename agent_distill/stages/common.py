@@ -46,6 +46,9 @@ class Plan:
     rerun_cut_short: int = 0  # reruns per row of episodes cut short by a timeout or provider error (traces)
     judge: Any = None  # the JudgeRunner judge rubrics use (`rubrics.judge.make_judge_runner`)
     extra: dict[str, Any] = field(default_factory=dict)
+    # Merged into every episode's metadata, e.g. the serving vLLM (`serving.VllmRuntime.metadata`): it then reaches
+    # the record's `metadata` and the Pi session header, next to `harness_version`.
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 # Failures that are the model's own doing, never rerun: the harnesses' tool-call-limit and output-truncation messages.
@@ -238,6 +241,7 @@ async def _run_session(
                     if failure := harness_failure(episode):
                         harness_broke(row_id, failure)
                         return
+                    episode.metadata.update(plan.metadata)
                     episode.metadata["attempt"] = attempt
                     cut = cut_short(episode)
                     if plan.price and not episode.usage.get("cost"):

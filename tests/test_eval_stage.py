@@ -17,7 +17,7 @@ import httpx
 import pytest
 from huggingface_hub.utils import RepositoryNotFoundError
 
-from agent_distill import pipeline
+from agent_distill import pipeline, serving
 from agent_distill.config import load_run
 from agent_distill.episode import Episode, ToolEvent
 from agent_distill.harnesses.base import Endpoint, HarnessError
@@ -210,6 +210,7 @@ def test_eval_publish_refuses_a_public_repo(tmp_path, hub, public) -> None:
 
 
 def test_eval_main_publishes_what_finished_when_a_label_fails(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(serving, "served_version", lambda url: "0.33.0")  # --no-serve: the server's /version
     published: list[tuple] = []
 
     async def failing_run_label(harness, task, rows, endpoint, writer, plan, **kwargs):
@@ -307,6 +308,7 @@ def test_a_refused_checkpoint_upload_stops_the_episode_loop(tmp_path, hub, refus
 
 
 def test_eval_main_exits_with_an_error_when_a_checkpoint_upload_is_refused(tmp_path, monkeypatch, hub) -> None:
+    monkeypatch.setattr(serving, "served_version", lambda url: "0.33.0")  # --no-serve: the server's /version
     hub.repos["org/run-eval"] = {"private": False, "files": []}
     harness = BlockingHarness()
     task = SimpleNamespace(**vars(TASK), dataset=SimpleNamespace(repo="org/data"), judge="")

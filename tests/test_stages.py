@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -362,6 +363,11 @@ def test_self_served_teacher_traces_main_starts_and_stops_vllm(tmp_path, monkeyp
     async def fake_run_episodes(harness, task, rows, endpoint, writer, plan, **kwargs):
         seen_endpoints.append(endpoint)
 
+    from agent_distill import serving
+
+    dev_build = "0.1.dev25855+g7cb5dae22"  # the vendor image's own build (`vllm = "image"`: recorded, not checked)
+    monkeypatch.setattr(serving, "installed_version", lambda binary: dev_build)
+    monkeypatch.setattr(serving, "served_version", lambda url: dev_build)
     monkeypatch.setattr(traces_stage.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(traces_stage, "wait_for_vllm", lambda proc: waited.append(proc))
     monkeypatch.setattr(traces_stage, "stop_process", lambda proc: stopped.append(proc))
@@ -393,6 +399,8 @@ def test_self_served_teacher_traces_main_starts_and_stops_vllm(tmp_path, monkeyp
     assert "--tool-call-parser" in started[0]
     (ep,) = seen_endpoints
     assert ep.base_url == "http://127.0.0.1:8000/v1"
+    summary = json.loads(next((tmp_path / "out" / "summaries").rglob("*.json")).read_text())
+    assert summary["vllm"] == {"vllm_version": dev_build, "vllm_pin": "image"}
     assert ep.model == "thinkingmachines/Inkling-2-Mini"
     assert ep.key_env is None and ep.max_output_tokens == 8192
 

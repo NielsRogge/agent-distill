@@ -433,6 +433,9 @@ class RunConfig:
     grpo: GRPORun = field(default_factory=GRPORun)
     budget: Budget = field(default_factory=Budget)
     repos: dict[str, str] = field(default_factory=dict)  # override any artifact repo by suffix: {"eval": "..."}
+    # Serve even when a job's vLLM is not its profile's `[serve] vllm_version` (`distill run --allow-vllm-mismatch`):
+    # the stages warn, and record the override in the manifest and in every episode's metadata.
+    allow_vllm_mismatch: bool = False
     profiles: list[str] = field(default_factory=list)  # extra profile folders, relative to the run.toml
     base_dir: str = "."  # where the run.toml lives (relative paths resolve against it)
 
