@@ -1,0 +1,30 @@
+# Factual eval (full 377 test rows of `hf-hub-facts-v2`) for LFM3-1.7B grounded SFT + mixed-task GRPO.
+#
+#   distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo-eval-facts.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "lfm3-1.7b"
+harness = "pi@1.6.0"
+name = "cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-facts-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-lfm3-6b0a9eca04b0c6fbf2d136bd"
+raw_logs = false
+
+[eval]
+splits = ["test"]
+limit = 377
+concurrency = 4
+timeout = 300
+max_tool_calls = 15
+
+[eval.models]
+grpo = "agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-merged"
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 5

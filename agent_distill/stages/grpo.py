@@ -607,7 +607,11 @@ def factory_kwargs(args: argparse.Namespace, student: Any, rows: list[dict[str, 
 
 def lora_targets(args: argparse.Namespace, student: Any) -> Any:
     value = args.lora_target_modules or student.lora.grpo_target_modules
-    return value or QWEN35_LANGUAGE_LORA_REGEX
+    if not value:
+        return QWEN35_LANGUAGE_LORA_REGEX
+    if isinstance(value, str) and "," in value and not any(ch in value for ch in r"\[]()*+?"):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return value
 
 
 def relocate_lora_dir(trainer: Any, args: argparse.Namespace) -> None:
@@ -746,6 +750,14 @@ def group_advantages(rewards: list[float]) -> list[float] | None:
     return [(value - mean) / (std + 1e-4) for value in rewards]
 
 
+def kl_penalty(new_logprobs: Any, ref_logprobs: Any) -> Any:
+    """Unbiased non-negative Schulman k3 KL estimator: exp(log p_ref - log p_new) - (log p_ref - log p_new) - 1."""
+    import torch
+
+    delta = torch.clamp(ref_logprobs - new_logprobs, -20.0, 20.0)
+    return torch.exp(delta) - delta - 1.0
+
+
 def train_simple(args: argparse.Namespace, student: Any) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
@@ -761,13 +773,18 @@ def train_simple(args: argparse.Namespace, student: Any) -> None:
     rows = training_rows(args)
     sampling = training_sampling({"temperature": args.temperature, "top_p": 1.0, "top_k": 0, "repetition_penalty": 1.0})
     factory = make_factory(**factory_kwargs(args, student, rows, sampling))
-    print(f"[simple] {len(rows)} rows, model {args.model}, output {args.output_dir}", flush=True)
+    print(f"[simple] {len(rows)} rows, model {args.model}, output {args.output_dir}, beta {args.beta}", flush=True)
 
     device = torch.device("cuda")
     if student.sft.train_patch:
         resolve(student.sft.train_patch).enable(chunk_size=args.attention_chunk_size)
     model_class = getattr(transformers, student.sft.model_class or "AutoModelForCausalLM")
-    model = model_class.from_pretrained(args.model, dtype=torch.bfloat16).to(device)
+    model = model_class.from_pretrained(
+        args.model,
+        revision=student.revision_of(args.model),
+        dtype=torch.bfloat16,
+        trust_remote_code=student.trust_remote_code,
+    ).to(device)
     for config in (model.config, getattr(model.config, "text_config", None)):
         if config is not None:
             config.use_cache = False
@@ -866,13 +883,17 @@ def train_simple(args: argparse.Namespace, student: Any) -> None:
                     dropped += lost
                     samples.append((advantage, chains))
             total_tokens = sum(len(positions) for _, chains in samples for _, positions, _ in chains)
-            stats = {"ratio_sum": 0.0, "clipped": 0, "loss": 0.0}
+            stats = {"ratio_sum": 0.0, "clipped": 0, "loss": 0.0, "kl_sum": 0.0}
             model.train()
             grad_norm = 0.0
             if total_tokens:
                 optimizer.zero_grad(set_to_none=True)
                 for advantage, chains in samples:
                     for ids, positions, old in chains:
+                        ref = None
+                        if args.beta > 0:
+                            with torch.no_grad(), model.disable_adapter():
+                                ref = logprobs_of(ids, positions)
                         offload = (
                             torch.autograd.graph.save_on_cpu(pin_memory=True)
                             if args.offload_activations
@@ -882,12 +903,20 @@ def train_simple(args: argparse.Namespace, student: Any) -> None:
                             new = logprobs_of(ids, positions)
                         ratio = torch.exp(new - torch.tensor(old, device=device))
                         clipped = ratio.clamp(1 - args.epsilon, 1 + args.epsilon_high)
-                        loss = -torch.minimum(ratio * advantage, clipped * advantage).sum() / total_tokens
+                        surrogate = -torch.minimum(ratio * advantage, clipped * advantage)
+                        if ref is not None:
+                            kl = kl_penalty(new, ref)
+                            loss = (surrogate + args.beta * kl).sum() / total_tokens
+                        else:
+                            kl = None
+                            loss = surrogate.sum() / total_tokens
                         loss.backward()
                         with torch.no_grad():
                             stats["loss"] += float(loss)
                             stats["ratio_sum"] += float(ratio.sum())
                             stats["clipped"] += int((ratio != clipped).sum())
+                            if kl is not None:
+                                stats["kl_sum"] += float(kl.sum())
                 grad_norm = float(torch.nn.utils.clip_grad_norm_(parameters, 1.0))
                 optimizer.step()
                 scheduler.step()
@@ -902,6 +931,7 @@ def train_simple(args: argparse.Namespace, student: Any) -> None:
                 "dropped_tokens": dropped,
                 "importance_ratio_mean": stats["ratio_sum"] / total_tokens if total_tokens else None,
                 "clip_fraction": stats["clipped"] / total_tokens if total_tokens else None,
+                "kl_mean": stats["kl_sum"] / total_tokens if (total_tokens and args.beta > 0) else 0.0,
                 "loss": stats["loss"],
                 "grad_norm": grad_norm,
                 "policy": policy,
@@ -1003,6 +1033,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sync-every", type=int, default=1)
     parser.add_argument("--epsilon", type=float, default=0.2)
     parser.add_argument("--epsilon-high", type=float, default=0.28)
+    parser.add_argument(
+        "--beta",
+        type=float,
+        default=0.0,
+        help="KL penalty coefficient against the initial policy via disable_adapter() (0: disabled)",
+    )
     parser.add_argument("--max-train-tokens", type=int, default=49152)
     parser.add_argument("--attention-chunk-size", type=int, default=1024)
     parser.add_argument("--offload-activations", action=argparse.BooleanOptionalAction, default=True)

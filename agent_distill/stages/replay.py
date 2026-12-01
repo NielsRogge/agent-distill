@@ -100,7 +100,7 @@ def main(argv: list[str] | None = None) -> None:
     from transformers import AutoTokenizer
 
     revision = student.revision_of(model_id)
-    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision, trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision, trust_remote_code=student.trust_remote_code)
     rendered = [
         tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False, add_generation_prompt=True)
         for _, prompt in prompts
@@ -114,8 +114,9 @@ def main(argv: list[str] | None = None) -> None:
     from vllm.inputs import TokensPrompt
 
     serve = student.serve
-    # Custom model code is trusted only at the profile's pinned revision (the reviewed code, as in evaluation serving).
-    llm = LLM(model=model_id, revision=revision, tokenizer_revision=revision, trust_remote_code=bool(revision),
+    # Custom model code runs only for a profile that opts in (`trust_remote_code`, which requires a pinned revision).
+    llm = LLM(model=model_id, revision=revision, tokenizer_revision=revision,
+              trust_remote_code=student.trust_remote_code,
               max_model_len=max(len(ids) for ids in prompt_ids) + args.max_tokens + 16,
               gpu_memory_utilization=serve.gpu_memory_utilization, enforce_eager=serve.enforce_eager,
               seed=args.seed, **({"language_model_only": True} if serve.language_model_only else {}))  # fmt: skip

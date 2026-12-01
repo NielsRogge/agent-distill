@@ -1,0 +1,51 @@
+# Step 2: Mixed-task on-policy GRPO (factual + open-ended together, with KL anchor beta=0.04) for LFM3-1.7B,
+# starting from the grounded mixed Recipe (a) SFT checkpoint (`run-lfm3-think-mixed-grounded.toml`).
+# Uses `backend = "simple"` from `lfm3-1.7b.toml` on 2x A10G ($3.00/h), balancing 1,162 factual and 240 open-ended
+# training prompts ~50/50 via `--tier-field task_tier --tier-weights 0:1,1:5`.
+#
+#   distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo.toml --dry-run
+task = "mixed.py"
+teacher = "glm-5.3"
+student = "lfm3-1.7b"
+harness = "pi@1.6.0"
+name = "cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160"
+stages = ["merge", "grpo"]
+
+[repos]
+traces = "agent-distillation-hf/qwen35-4b-hf-hub-qa-v2-glm-53-pi-160-traces"
+lora = "agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora"
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-lfm3-6b0a9eca04b0c6fbf2d136bd"
+raw_logs = false
+
+[grpo]
+timeout = "6h"
+use_probe = false
+args = [
+  "--max-steps", "35",
+  "--prompts-per-step", "4",
+  "--num-generations", "4",
+  "--max-concurrent-rollouts", "8",
+  "--max-completion-length", "8192",
+  "--learning-rate", "1e-5",
+  "--beta", "0.04",
+  "--save-steps", "5",
+  "--tier-field", "task_tier",
+  "--tier-weights", "0:1,1:5",
+]
+
+[eval]
+splits = ["train"]
+limit = 240
+concurrency = 4
+timeout = 300
+max_tool_calls = 20
+variants = ["grpo"]
+
+[budget]
+traces_usd = 0
+judge_usd = 8
+gpu_usd = 20

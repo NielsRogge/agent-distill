@@ -18,10 +18,12 @@
 # exactly that on history turns), the teacher's prose around tool calls stripped, and KL replay on LFM3-1.7B's own
 # out-of-domain generations (shared pool agent-distillation-hf/lfm3-17b-replay-openr1-oasst); thinking stays on at inference. The
 # trained LoRA adapter is served on the base model by vLLM 0.34 (Lfm3ForCausalLM implements SupportsLoRA), so no
-# merge stage. `[grpo]` keeps the Qwen defaults and is untested for LFM3.
+# merge stage is needed for SFT eval. `[merge]` and `[grpo]` support merging an SFT adapter into a full checkpoint
+# (`AutoModelForCausalLM` with pinned remote code) and running the synchronous `simple` GRPO backend with KL anchor.
 name = "lfm3-1.7b"
 model = "LiquidAI/LFM3-1.7B"
 revision = "1da06bec6a819da10b54c67e5c90972b46d81871"  # reviewed remote code; every stage loads this commit
+trust_remote_code = true  # Lfm3 config/model code from the checkpoint, at the pinned revision only
 
 [serve]
 vllm_version = "0.34.0"
@@ -47,6 +49,7 @@ vllm_extra_args = "--trust-remote-code"
 # maps HF's `.conv.` to `.short_conv.` for adapters too (vllm/model_executor/models/lfm3.py, v0.34.0).
 rank = 16
 sft_target_modules = "q_proj,k_proj,v_proj,o_proj,in_proj,out_proj,w1,w2,w3"
+grpo_target_modules = "q_proj,k_proj,v_proj,o_proj,in_proj,out_proj,w1,w2,w3"
 
 [sft]
 # transformers 5.23.0 is the first release with LFM3 (and the remote code at the pinned revision needs >= 5.15);
@@ -62,3 +65,34 @@ timeout = "10h"
 args = ["--no-4bit", "--max-length", "32768", "--full-trajectory", "--save-steps", "50", "--think-target", "empty",
         "--strip-visible-text"]
 replay = true
+
+[merge]
+model_class = "AutoModelForCausalLM"
+flavor = "l4x1"
+timeout = "30m"
+replace_deps = true
+deps = ["accelerate==1.14.0", "peft==0.20.0", "safetensors>=0.5.0", "torch>=2.7.0", "transformers==5.23.0"]
+
+[grpo]
+# TRL's tree-packed async GRPO does not support LFM3's gated short-convolution layers; use the synchronous `simple`
+# backend with KL anchor (`--beta`) on 2x A10G (24 GB each; 3.5 GB BF16 weights leave plenty of room for vLLM KV
+# cache on GPU 0 and gradient-checkpointed LoRA updates on GPU 1).
+flavor = "a10g-largex2"
+timeout = "6h"
+backend = "simple"
+deps = [
+    "torch>=2.7.0",
+    "transformers==5.23.0",
+    "peft==0.20.0",
+    "accelerate==1.14.0",
+    "openenv==0.14.0",
+    "datasets>=4.0.0",
+    "httpx>=0.27.0",
+    "huggingface-hub>=1.13.0",  # pragma: allowlist secret
+    "safetensors>=0.5.0",
+    "aiohttp>=3.13.3",
+    "requests",
+]
+args = ["--temperature", "0.8", "--max-completion-length", "8192", "--max-model-calls", "24",
+        "--max-train-tokens", "32768", "--prompts-per-step", "4", "--num-generations", "4",
+        "--max-concurrent-rollouts", "8", "--learning-rate", "1e-5", "--beta", "0.04", "--save-steps", "10"]

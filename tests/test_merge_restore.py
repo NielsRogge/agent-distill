@@ -147,3 +147,23 @@ def test_renamed_checkpoints_are_left_alone(tmp_path: Path) -> None:
     )
     assert restore_base_tensors(base_dir, merged_dir) == []
     assert not (merged_dir / EXTRA_SHARD).exists()
+
+
+def test_restore_extra_files_copies_custom_code_and_metadata(tmp_path: Path) -> None:
+    from agent_distill.stages.merge import restore_extra_files
+
+    base_dir, merged_dir = tmp_path / "base", tmp_path / "merged"
+    base_dir.mkdir()
+    merged_dir.mkdir()
+    (base_dir / "modeling_lfm3.py").write_text("# model\n")
+    (base_dir / "configuration_lfm3.py").write_text("# cfg\n")
+    (base_dir / "chat_template.jinja").write_text("{{ messages }}")
+    (base_dir / "generation_config.json").write_text('{"temperature": 0.1}')
+    (base_dir / "README.md").write_text("base readme")
+    (merged_dir / "generation_config.json").write_text('{"temperature": 0.2}')
+
+    copied = restore_extra_files(base_dir, merged_dir)
+    assert copied == ["chat_template.jinja", "configuration_lfm3.py", "modeling_lfm3.py"]
+    assert (merged_dir / "modeling_lfm3.py").read_text() == "# model\n"
+    assert (merged_dir / "generation_config.json").read_text() == '{"temperature": 0.2}'
+    assert not (merged_dir / "README.md").exists()

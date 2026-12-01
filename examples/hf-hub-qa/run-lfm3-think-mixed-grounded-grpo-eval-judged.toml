@@ -1,0 +1,31 @@
+# Open-ended judged eval (51 questions) for LFM3-1.7B grounded SFT + mixed-task GRPO.
+# Same settings as `run-lfm3-think-judged.toml` and `run-inkling-judged.toml` (600 s, 20 tool calls, Gemini judge).
+#
+#   distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo-eval-judged.toml --dry-run
+task = "judged.py"
+teacher = "glm-5.3"
+student = "lfm3-1.7b"
+harness = "pi@1.6.0"
+name = "cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-judged-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-lfm3-6b0a9eca04b0c6fbf2d136bd"
+raw_logs = false
+
+[eval]
+splits = ["seed"]
+limit = 51
+concurrency = 4
+timeout = 600
+max_tool_calls = 20
+
+[eval.models]
+grpo = "agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-merged"
+
+[budget]
+traces_usd = 0
+judge_usd = 5
+gpu_usd = 5

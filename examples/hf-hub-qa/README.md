@@ -180,10 +180,12 @@ Phase 2 reran non-thinking SFT on the 600 Phase 1 traces after #19 (tools exactl
 | Recipe (a) (`run-think.toml` adapter, same settings) | 33/51 (64.7%) | 8 | ~$3 GPU + <$1 judge |
 | Mixed Recipe (a) + strict-grounding prompt (`run-think-mixed-judged-grounded.toml`) | 32/51 (62.7%) | 5 | ~$2.5 GPU + <$1 judge |
 | Qwen3.5-4B Base (`think`) | 31/51 (60.8%) | 4 | ~$2.5 GPU + <$1 judge |
-| Recipe (a), mixed (`run-think-mixed-judged.toml`) | 29/51 (56.9%) | 6 | ~$2.2 GPU + <$1 judge |
+| Recipe (a), mixed GLM-5.3 (`run-think-mixed-judged.toml`) | 29/51 (56.9%) | 6 | ~$2.2 GPU + <$1 judge |
+| **Recipe (a), mixed Inkling-2-Mini (`run-think-mixed-inkling-judged.toml`)** | **28/51 (54.9%)** | **8** | **$2.52 GPU + <$1 judge** |
 | Full-CoT SFT (`run-think-fullcot-judged.toml`) | 26/51 (51.0%) | 8 | <$1 judge |
 | Inkling-2-Mini base, 8,192 output tokens (`run-inkling-judged.toml`) | **49/51 (96.1%)** | 5 | ~$1.6 GPU + <$1 judge |
 | LFM3-1.7B base, thinking (`run-lfm3-judged.toml`) | 20/51 (39.2%) | 4 | $0.87 GPU + judge |
+| **LFM3-1.7B recipe (a), mixed Inkling-2-Mini (`run-lfm3-think-mixed-inkling-judged.toml`)** | **20/51 (39.2%)** | **3** | **$0.38 GPU + <$1 judge** |
 | LFM3-1.7B recipe (a) (`run-lfm3-think-judged.toml`, the CLI adapter) | 12/51 (23.5%) | 4 | $0.40 GPU + judge |
 
 The teacher pilot's published records (`agent-distillation-hf/hf-hub-qa-pilot-glm-53-pi-160-eval`, one record per question) score 41/51, not the 43/51 reported for the pilot; paired against them, recipe (a) is 4 ahead / 12 behind (`p = 0.08`). Recipe (a) hit the 20-call limit 9 times, full-CoT 11 times. Evaluation: [`…-think-cfx-a-…-judged-…-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-hf-hub-qa-judged-glm-53-pi-160-eval). <!-- pragma: allowlist secret -->
@@ -263,6 +265,132 @@ judge. The question is whether LFM3's factual score (85–88% base, 97.1% after 
 
 Evaluations: [`lfm3-17b-…-judged-…-eval`](https://huggingface.co/datasets/agent-distillation-hf/lfm3-17b-hf-hub-qa-judged-glm-53-pi-160-eval) and [`lfm3-17b-think-sft-…-judged-…-eval`](https://huggingface.co/datasets/agent-distillation-hf/lfm3-17b-think-sft-hf-hub-qa-judged-glm-53-pi-160-eval). <!-- pragma: allowlist secret -->
 
+### Inkling-2-Mini as open-ended teacher (`run-inkling-open-ended-traces.toml`, `run-think-mixed-inkling.toml`, `run-lfm3-think-mixed-inkling.toml`)
+
+Untrained Inkling-2-Mini (8k profile) passes **49/51** on `judged.py` and avoids the call-limit, correctness, and unseen-ID misses that trip up Qwen3.5-4B and LFM3-1.7B. Because recipe (a) leaves the think block empty and strips prose around tool calls, a cross-family teacher's actions and final answers can drop straight into the SFT mix. To test whether Inkling-2-Mini's open-ended traces make better training data than GLM-5.3's (#30), we added self-served vLLM teacher support to `agent_distill.stages.traces` (`examples/inkling-2-mini/teachers/inkling-2-mini-8k.toml`), generated open-ended traces on the 240 disjoint training questions of `open_ended.py` (`timeout=600`, `max_tool_calls=20`, Gemini 4 Hydrogen judge, `pi@1.6.0`), curated to `<= 12` tool calls, and trained both **Qwen3.5-4B** (`run-think-mixed-inkling.toml`) and **LFM3-1.7B** (`run-lfm3-think-mixed-inkling.toml`) with recipe (a) on the exact same 597 factual GLM-5.3 traces plus Inkling's curated open-ended traces.
+
+#### 1. Trace generation & curation (Inkling-2-Mini vs. GLM-5.3)
+
+| Trace teacher (`open_ended.py`, 240 rows) | Accepted | Attempt-1 pass | Total episodes | Curated (`<= 12` calls) | Curated calls mean (med) | Curated answer words mean (med) | Median novel-token ratio ¹ | Curated `read_skill` | Curated `hf_errors` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Inkling-2-Mini (8k, self-served)** | **231/240 (96.2%)** | **215/240 (89.6%)** | **265** | **203/231 (87.9%)** | **5.64 (5)** | **271.2 (237)** | **0.519** | **196/203 (96.6%)** | **0.06** |
+| GLM-5.3 (#30, API) | 238/240 (99.2%) | 213/240 (88.8%) | 267 | 205/238 (86.1%) | 5.12 (4) | 268.2 (260) | 0.556 | 198/205 (96.6%) | 0.03 |
+| GLM-5.3 grounded rewrite (F2, #33) | — | — | — | 194/205 (94.6%) | 5.00 (4) | 216.8 (191.5) | 0.356 | 188/194 (96.9%) | 0.03 |
+
+¹ Fraction of `>= 4`-character alphanumeric tokens in the final answer that do not appear anywhere in the episode's tool outputs (proxy for parametric elaboration beyond tool results).
+
+- **Acceptance & failure modes:** Inkling accepted **231/240 (96.2%)** with a slightly higher attempt-1 pass rate than GLM-5.3 (`89.6%` vs `88.8%`), 0 reasoning leaks, and 0 cut-short episodes; 9 questions failed both attempts (vs. 2 for GLM-5.3). Across Inkling's 34 failed episodes (any reason; episodes can trigger more than one), **23** failed the strict `grounded` gate, **6** missed `answer_quality` on `correctness`, **6** hit the 20-call limit, and **1** missed `clarity` — matching GLM-5.3's 29 failed episodes (`grounded` 22, `correctness` 4, `call limit` 3, `read_only` 1).
+- **Training mix:** `<= 12` tool calls keeps **203** Inkling open-ended traces, giving an **800-trace** mixed pool (597 factual GLM-5.3 + 203 Inkling open-ended, 74.6% / 25.4%) vs. #30's 802 traces (597 + 205). Both students trained for 377 updates (8 passes, `lr=3e-5`, LoRA `r=16`, KL replay): Qwen3.5-4B held-out drift **`3.17e-3` nats/token** (vs. #30's `3.18e-3`); LFM3-1.7B held-out drift **`3.03e-3` nats/token** (run on `l40sx1` for SFT, `l4x1` for eval).
+
+#### 2. Benchmark results (first record per question)
+
+| Model | Open-ended (51) | Factual `test[:150]` | Factual full `test` (377) | Factual `fact_correct` | Open-ended calls mean (med) | Open-ended `read_skill` | Factual calls mean (med) | Factual `hf_errors` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Inkling-2-Mini base (8k) | **49/51 (96.1%)** | — | 363/377 (96.3%) | 363/376 (96.5%) | 6.73 (5) | 50/51 (98.0%) | 5.81 (5) | 0.24 |
+| GLM-5.3 teacher (same-day rerun / test) | 43/51 (84.3%) | 148/150 (98.7%) | 375/377 (99.5%) | 377/377 (100.0%) | 5.86 (5) | 49/51 (96.1%) | 4.27 (4) | 0.10 |
+| Qwen3.5-4B base, thinking | 31/51 (60.8%) | 130/150 (86.7%) | — | — | 6.86 (4) | 0/51 (0.0%) | 6.09 ¹ | 1.53 ¹ |
+| Qwen3.5-4B recipe (a) (600 factual) | 33/51 (64.7%) | 145/150 (96.7%) | — | — | 10.39 (8) | 50/51 (98.0%) | 4.45 ¹ | 0.23 ¹ |
+| Qwen3.5-4B mixed GLM-5.3 (#30) | 29/51 (56.9%) | 145/150 (96.7%) | 365/377 (96.8%) | 370/376 (98.4%) | 8.94 (6) | 51/51 (100.0%) | 4.64 (4) | 0.34 |
+| Qwen3.5-4B mixed grounded GLM-5.3 (F2, #33) | 36/51 (70.6%) | — | 366/377 (97.1%) | 372/376 (98.9%) | 9.82 (7) | 51/51 (100.0%) | 4.49 (4) | 0.33 |
+| **Qwen3.5-4B mixed Inkling-2-Mini** | **28/51 (54.9%)** | **144/150 (96.0%)** | **364/377 (96.6%)** | **367/376 (97.6%)** | **9.84 (8)** | **51/51 (100.0%)** | **5.26 (5)** | **0.58** |
+| LFM3-1.7B base, thinking | 20/51 (39.2%) | 132/150 (88.0%) | 330/377 (87.5%) | 331/376 (88.0%) | 6.12 (4) | 21/51 (41.2%) | 6.14 (5) | 2.19 |
+| LFM3-1.7B recipe (a) (600 factual, #36) | 12/51 (23.5%) | — | 366/377 (97.1%) | 367/376 (97.6%) | 6.12 (4) | 42/51 (82.4%) | 4.06 (3) | 0.38 |
+| **LFM3-1.7B mixed Inkling-2-Mini** | **20/51 (39.2%)** | **138/150 (92.0%)** | **352/377 (93.4%)** | **359/377 (95.2%)** | **5.98 (3)** | **48/51 (94.1%)** | **4.25 (3)** | **0.23** |
+
+¹ On `test[:150]`.
+
+#### 3. Exact paired McNemar tests (student only / other only, two-sided `p`)
+
+**Qwen3.5-4B mixed Inkling-2-Mini** (`28/51` open-ended, `364/377` factual, `144/150` on `test[:150]`):
+
+| Compared against | Open-ended (51): only student / only other, `p` | Factual: only student / only other, `p` (split) |
+| --- | --- | --- |
+| Qwen3.5-4B base, thinking | 9 / 12, `p = 0.66` (28 vs. 31) | **18 / 4, `p = 0.0043`** (144 vs. 130, `test[:150]`) |
+| Qwen3.5-4B recipe (a) | 7 / 12, `p = 0.36` (28 vs. 33) | 3 / 4, `p = 1.0` (144 vs. 145, `test[:150]`) |
+| Qwen3.5-4B mixed GLM-5.3 (#30) | 8 / 9, `p = 1.0` (28 vs. 29) | 9 / 10, `p = 1.0` (364 vs. 365, full 377) |
+| Qwen3.5-4B mixed grounded (F2, #33) | 3 / 11, `p = 0.057` (28 vs. 36) | 8 / 10, `p = 0.82` (364 vs. 366, full 377) |
+| Inkling-2-Mini base (8k) | **2 / 23, `p = 1.9e-5`** (28 vs. 49) | 11 / 10, `p = 1.0` (364 vs. 363, full 377) |
+| GLM-5.3 teacher (same-day rerun / test) | **5 / 20, `p = 0.0041`** (28 vs. 43) | **2 / 13, `p = 0.0074`** (364 vs. 375, full 377) |
+
+**LFM3-1.7B mixed Inkling-2-Mini** (`20/51` open-ended, `352/377` factual):
+
+| Compared against | Open-ended (51): only student / only other, `p` | Factual (full 377): only student / only other, `p` |
+| --- | --- | --- |
+| LFM3-1.7B base, thinking | 8 / 8, `p = 1.0` (20 vs. 20) | **42 / 20, `p = 0.0072`** (352 vs. 330) |
+| LFM3-1.7B recipe (a) (#36) | **10 / 2, `p = 0.039`** (20 vs. 12) | **6 / 20, `p = 0.0094`** (352 vs. 366) |
+| Inkling-2-Mini base (8k) | **0 / 29, `p = 3.7e-9`** (20 vs. 49) | 12 / 23, `p = 0.090` (352 vs. 363) |
+| GLM-5.3 teacher (same-day rerun / test) | **2 / 25, `p = 5.7e-6`** (20 vs. 43) | **1 / 24, `p = 1.6e-6`** (352 vs. 375) |
+
+#### 4. Open-ended (51) failure breakdown (any reason; episodes can fail multiple bars)
+
+| Model | Failed | Judge correctness | Grounded gate (`unseen/ids`) | Reference miss (`pass/n`) | Call limit (20) | Timeout (600 s) | Output limit | Calls mean (med) | Read skill |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Qwen3.5-4B mixed Inkling** | **23** | **14** | **3** (`4/484`) | **0** (`18/18`) | **8** | **0** | **0** | **9.84 (8)** | **51/51 (100%)** |
+| Qwen3.5-4B mixed GLM-5.3 (#30) | 22 | 12 | 6 (`8/571`) | 0 (`18/18`) | 6 | 0 | 0 | 8.94 (6) | 51/51 (100%) |
+| Qwen3.5-4B mixed grounded (F2) | 15 | 7 | 2 (`2/528`) | 1 (`18/19`) | 8 | 0 | 0 | 9.82 (7) | 51/51 (100%) |
+| Qwen3.5-4B recipe (a) | 18 | 8 | 1 (`1/433`) | 2 (`16/18`) | 8 | 0 | 0 | 10.39 (8) | 50/51 (98%) |
+| Qwen3.5-4B base, thinking | 20 | 12 ¹ | 1 (`1/374`) | 4 (`13/17`) | 5 | 0 | 0 | 6.86 (4) | 0/51 (0%) |
+| **LFM3-1.7B mixed Inkling** | **31** | **23** | **12** (`33/426`) | **2** (`16/18`) | **2** | **0** | **5** | **5.98 (3)** | **48/51 (94%)** |
+| LFM3-1.7B recipe (a) (#36) | 39 | 35 ² | 14 (`22/442`) | 7 (`11/18`) | 1 | 0 | 0 | 6.12 (4) | 42/51 (82%) |
+| LFM3-1.7B base, thinking | 31 | 21 ³ | 9 (`19/414`) | 6 (`13/19`) | 1 | 0 | 1 | 6.12 (4) | 21/51 (41%) |
+| Inkling-2-Mini base (8k) | 2 | 1 | 1 (`2/576`) | 0 (`19/19`) | 0 | 0 | 0 | 6.73 (5) | 50/51 (98%) |
+| GLM-5.3 teacher rerun | 8 | 3 | 5 (`5/653`) | 1 (`18/19`) | 0 | 0 | 0 | 5.86 (5) | 49/51 (96%) |
+
+¹ Plus 1 `relevance` quality miss. ² Plus 1 `relevance` quality miss. ³ Plus 2 `completeness` and 2 `relevance` quality misses. All runs had 0 reasoning leaks.
+
+#### 5. Interpretation
+
+- **The hypothesis is rejected for Qwen3.5-4B — swapping GLM-5.3 for Inkling-2-Mini did not close the open-ended gap.** On the direct apples-to-apples comparison (same 597 factual traces, same recipe (a), same replay pool, ~203 vs. 205 open-ended traces), Qwen3.5-4B mixed-Inkling scores **28/51 (54.9%)** vs. GLM-mixed's **29/51 (56.9%)** (`8/9`, `p = 1.0`), and still trails Inkling base (`49/51`, `p = 1.9e-5`) and the GLM-5.3 rerun (`43/51`, `p = 0.0041`) significantly. Its factual accuracy held completely: **364/377 (96.6%)** vs. GLM-mixed's `365/377` (`9/10`, `p = 1.0`), tying Inkling base (`363/377`, `p = 1.0`) and beating Qwen thinking base on `test[:150]` (`144` vs. `130`, `p = 0.0043`).
+- **Why Inkling's traces behaved like GLM-5.3's despite Inkling scoring 49/51 itself:** inspecting the curated trace pools reveals that Inkling-2-Mini's 203 open-ended traces have virtually the same surface elaboration as GLM-5.3's 205 traces — **271 words mean / 237 median** vs. **268 / 260**, and a median novel-token ratio (answer tokens absent from tool outputs) of **0.519** vs. **0.556**. Contrast F2's strictly tool-grounded rewrite (#33), which cut answer length to **217 / 191.5** words and novel-token ratio to **0.356**, lifting Qwen3.5-4B to **36/51** (`3/11`, `p = 0.057` vs. mixed-Inkling). Untrained Inkling-2-Mini passes 49/51 because *its own* parametric background knowledge is accurate, not because its final answers stick strictly to tool outputs. When a 4B student imitates that style under recipe (a), it still suffers **14** judge-correctness misses (vs. 12 on GLM-mixed and 7 on F2) and **8** call-limit hits (mirroring Inkling's slightly higher mean tool calls, `5.64` vs. `5.12`), even though unseen-ID grounding tightened (`3` vs. `6` failures, `4/484` vs. `8/571` unseen IDs) and live `reference` recall stayed `18/18 (100%)`.
+- **For LFM3-1.7B, the mixed pool significantly reversed the open-ended collapse of factoid-only SFT, but introduced a significant factual trade-off:**
+  - **Open-ended:** **20/51 (39.2%)** beats factoid-only LFM3 recipe (a) (`12/51`) by **+8 questions (`10/2`, `p = 0.039`, statistically significant even at `n = 51`)**, fully restoring base LFM3's score (`20/51`, `8/8`, `p = 1.0`), lifting `read_skill` to `94.1%` and `reference` recall to `16/18`, and cutting correctness misses from `35 → 23` and reference misses from `7 → 2`. However, 5 episodes hit the output token limit (vs. 0 on recipe (a) and 1 on base), and 12 still failed the grounded gate (`33/426` unseen IDs).
+  - **Factual:** **352/377 (93.4%)** remains significantly above LFM3 base (`330/377`, `42/20`, `p = 0.0072`) with `hf_errors` cut from `2.19 → 0.23`, **but drops significantly below factoid-only LFM3 recipe (a)** (`366/377`, `6/20`, `p = 0.0094`) due to more call-limit hits (`1 → 8`) and grounded misses (`1 → 7`), notably on `gguf_count` (`36 → 32`) and `base_params` (`81 → 78`).
+  - **Attribution:** because LFM3 has no GLM-mixed control, LFM3's +8 open-ended recovery is attributable to **mixing open-ended traces into the 1.7B training pool**, not to Inkling specifically as a teacher (given that Qwen's controlled Inkling vs. GLM-5.3 comparison was a dead heat, `p = 1.0`).
+- **Statistical power at `n = 51`:** at 51 questions, only large gaps (`>= 8–10` net discordant pairs) reach `p < 0.05`. The significant findings here are: (1) both new students remain far behind Inkling base (`p <= 1.9e-5`) and the GLM-5.3 rerun (`p <= 0.0041`); (2) LFM3 mixed-Inkling significantly recovers open-ended performance over LFM3 recipe (a) (`10/2`, `p = 0.039`); and (3) on factual `test` (`n = 377`), LFM3 mixed-Inkling beats base (`p = 0.0072`) while trailing factoid-only recipe (a) (`p = 0.0094`). Differences among Qwen base (`31`), recipe (a) (`33`), mixed-GLM (`29`), and mixed-Inkling (`28`) are all within noise (`p >= 0.36`); even F2's +8 lead over mixed-Inkling (`36` vs. `28`, `3/11`, `p = 0.057`) is borderline at `n = 51`.
+
+#### 6. Spend & published artifacts
+
+Total spend: **$35.07 GPU** (exact job runtime × HF Jobs rates) + **~$2.70 Gemini 4 Hydrogen judge** (~356 judged episodes across smokes, traces, and evals) ≈ **$37.80 total** (within the $60 cap; **$0** GLM-5.3 spend):
+
+- **Inkling open-ended traces (`rtx-pro-6000`, $2.75/h):** smoke 7.7 min ($0.35) + shard 0 61.5 min ($2.82) + shard 1 53.4 min ($2.45) = **$5.62 GPU** (+ ~$1.95 judge).
+- **Qwen3.5-4B mixed-Inkling (`h200`, $5.00/h):** SFT smoke 7.4 min ($0.62) + full SFT 133.3 min ($11.10) + eval smoke 5.0 min ($0.41) + 377-factual eval 92.5 min ($7.71) + 51-judged eval 30.2 min ($2.52) = **$22.37 GPU** (+ ~$0.35 judge).
+- **LFM3-1.7B mixed-Inkling (`l40sx1` $1.80/h SFT, `l4x1` $0.80/h eval):** SFT smoke 3.0 min ($0.09) + full SFT 198.0 min ($5.94) + eval smoke 5.6 min ($0.07) + 377-factual eval 44.4 min ($0.59) + 51-judged eval 28.9 min ($0.39) = **$7.08 GPU** (+ ~$0.38 judge).
+
+Published artifacts (all public, scanned with `distill publish`, sessions verified in Data Studio):
+- **Hub QA · Inkling-2-Mini:** open-ended traces [`cursor-inkling-2-mini-8k-hf-hub-qa-open-ended-pi-160-traces`](https://huggingface.co/datasets/agent-distillation-hf/cursor-inkling-2-mini-8k-hf-hub-qa-open-ended-pi-160-traces) <!-- pragma: allowlist secret -->
+- **Hub QA · Qwen3.5:** adapter [`cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-lora`](https://huggingface.co/agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-lora), factual eval [`cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-eval), judged eval [`cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval) <!-- pragma: allowlist secret -->
+- **Hub QA · LFM3:** adapter [`cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-lora`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-lora), factual eval [`cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-v2-pi-160-eval), judged eval [`cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval) <!-- pragma: allowlist secret -->
+
+### LFM3-1.7B follow-up: Grounded Mixed SFT (Step 1) and Mixed-Task KL-Anchored GRPO (Step 2)
+
+To test whether LFM3-1.7B could keep factoid-only recipe (a)'s factual accuracy (`366/377`) while pushing open-ended performance past base (`20/51`) without triggering the factual collapse seen in Qwen3.5-4B's open-ended-only GRPO (`361 → 335`), we ran two targeted follow-ups on `lfm3-1.7b` (`pi@1.6.0`):
+
+1. **Step 1 — Strictly tool-grounded mixed SFT (`run-lfm3-think-mixed-grounded.toml`):** same recipe (a) + LFM3 KL replay (`agent-distillation-hf/lfm3-17b-replay-openr1-oasst`), replacing the 203 Inkling open-ended traces with F2's 194 strictly tool-grounded GLM-5.3 open-ended traces (`agent-distillation-hf/cursor-qwen35-4b-think-hf-hub-qa-open-ended-grounded-glm-53-pi-160-traces`, `<= 12` tool calls; 791 total traces, 373 updates on `l40sx1`, held-out KL `0.00269` nats/token).
+2. **Step 2 — Mixed-task on-policy GRPO with KL anchor (`run-lfm3-think-mixed-grounded-grpo.toml`):** merged the Step 1 adapter standalone (`AutoModelForCausalLM` with pinned LFM3 remote code), then ran 35 steps (`4` prompts/step × `4` generations = `560` rollouts, `lr = 1e-5`, Schulman k3 KL penalty `--beta 0.04` via `model.disable_adapter()`) using the synchronous `simple` GRPO backend on `a10g-largex2` over `mixed.py` (1,162 factual + 240 open-ended training prompts weighted ~50/50 via `--tier-field task_tier --tier-weights 0:1,1:5`, delegating directly to `rubrics.py` on factual rows with zero judge calls and `judged_rubrics.py` on open-ended rows). Training held `importance_ratio_mean` in `0.9993–1.0006`, `clip_fraction` `0.20–0.37%`, and `kl_mean = 0.00067` across all 35 steps.
+
+#### Results (first record per question everywhere, `pi@1.6.0`)
+
+| Model | Factual `test` (`n = 377`) | Factual `hf_errors` / `tools` | Open-ended `seed` (`n = 51`) | Open-ended reward | Open-ended `grounded` (unseen/ids) | Open-ended trunc / call-lim | Open-ended wall (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| LFM3-1.7B base (thinking) | `330/377` (87.5%) | 2.19 / 6.14 | `20/51` (39.2%) | 0.711 | 0.951 (`19` unseen) | 1 / 4 | 64.9 |
+| LFM3-1.7B recipe (a) (factual SFT) | **`366/377` (97.1%)** | 0.38 / 4.06 | `12/51` (23.5%) | 0.616 | 0.918 (`22` unseen) | 0 / 2 | 48.2 |
+| LFM3-1.7B mixed-Inkling SFT | `352/377` (93.4%) | 0.23 / 4.25 | `20/51` (39.2%) | 0.634 | 0.824 (`33` unseen) | 5 / 3 | 66.2 |
+| **LFM3-1.7B Step 1: grounded mixed SFT** | **`364/377` (96.6%)** | **0.20 / 4.12** | `21/51` (41.2%) | 0.623 | 0.791 (`144/547`) | 6 / 3 | 86.5 |
+| **LFM3-1.7B Step 2: + mixed KL-GRPO** | `356/377` (94.4%) | **0.19 / 4.09** | **`22/51` (43.1%)** | **0.683** | **0.915 (`43/528`)** | **3 / 1** | **60.2** |
+| Qwen3.5-4B F2 grounded SFT (4B ref.) | `366/377` (97.1%) | 0.33 / 4.49 | `36/51` (70.6%) | — | — | — | — |
+
+Key paired findings (exact McNemar tests):
+- **Step 1 completely eliminates mixed-Inkling's factual regression and is the strongest all-rounder for LFM3-1.7B.** On factual `test` (`n = 377`), Step 1 reaches **364/377 (96.6%)**, significantly beating mixed-Inkling (`352/377`, `19/7`, `p = 0.029`) and base (`330/377`, `42/8`, `p = 1.2e-6`), while statistically tying factoid-only LFM3 recipe (a) (`366/377`, `8/10`, `p = 0.82`) and 4B Qwen3.5-4B F2 (`366/377`, `8/10`, `p = 0.82`). On open-ended `seed` (`n = 51`), Step 1 scores **21/51 (41.2%)**, significantly beating factoid-only recipe (a) (`12/51`, `10/1`, `p = 0.012`) with `0` reasoning leaks.
+- **Step 2's mixed-task KL-anchored GRPO fixes on-policy grounding and runaway loops while bounding factual drift.** Open-ended reaches **22/51 (43.1%)** (`16/6`, `p = 0.052` vs. recipe (a); `9/8`, `p = 1.0` vs. Step 1), lifting mean open-ended reward (`0.623 → 0.683`), judge quality (`0.536 → 0.556`), and grounding (`0.791 → 0.915`, slashing unseen IDs from `144/547` to `43/528`), while halving output-limit truncations (`6 → 3`), cutting call-limit hits (`3 → 1`), and cutting mean wall-clock time by 30% (`86.5s → 60.2s`). Mixing factual + open-ended prompts with `beta = 0.04` kept factual drift to a non-significant `-8` vs. Step 1 (`356/377` vs. `364/377`, `5/13`, `p = 0.096`; vs. Qwen3.5-4B F3's `-26` collapse without factual prompts or KL).
+- **Remaining 1.7B open-ended bottleneck is capacity, not grounding or loops:** after GRPO, `17/29` primary failures (`24/29` any) are pure `judge quality (weakest: correctness)` rather than format, grounding, or truncation errors.
+
+Spend & published artifacts (**$21.65 GPU** exact runtime × HF Jobs rates + **~$3.50 Gemini judge** across ~385 judged rollouts; **$0** teacher spend):
+- **Step 1 (`l40sx1` $1.80/h SFT, `l4x1` $0.80/h eval):** SFT smoke 2.9 min ($0.09) + full SFT 183.9 min ($5.52) + 377-factual eval 41.2 min ($0.55) + 51-judged eval 25.3 min ($0.34) = **$6.50 GPU**.
+- **Step 2 (`a10g-largex2` $3.00/h GRPO, `l4x1` $0.80/h merges & eval):** SFT merge 1.8 min ($0.02) + 2-step GRPO smoke 12.0 min ($0.60) + 35-step GRPO 274.5 min ($13.72) + GRPO merge 2.0 min ($0.03) + 377-factual eval 39.0 min ($0.52) + 51-judged eval 20.0 min ($0.27) = **$15.15 GPU**.
+- **Hub QA · LFM3** (all public, scanned with `distill publish`, sessions verified in Data Studio):
+  - Step 1: adapter [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora), factual eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-eval), judged eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval) <!-- pragma: allowlist secret -->
+  - Step 2: SFT merged [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-sft-merged`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-sft-merged), GRPO adapter [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-lora`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-lora), GRPO merged [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-merged`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-merged), factual eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-facts-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-facts-pi-160-eval), judged eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-judged-pi-160-eval) <!-- pragma: allowlist secret -->
+
 ## Running it
 
 ```bash
@@ -298,6 +426,24 @@ uv run --extra hub python examples/hf-hub-qa/open_ended_questions.py --check
 uv run distill run examples/hf-hub-qa/run-think-open-ended-traces.toml --dry-run
 uv run distill run examples/hf-hub-qa/run-think-mixed.toml --dry-run
 uv run distill run examples/hf-hub-qa/run-think-mixed-judged.toml --dry-run
+
+# Mixed factual + open-ended SFT with Inkling-2-Mini as self-served open-ended teacher
+uv run distill run examples/hf-hub-qa/run-inkling-open-ended-traces.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-think-mixed-inkling.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-think-mixed-inkling-judged.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-inkling.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-inkling-judged.toml --dry-run
+uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model qwen3.5-4b-mixed-inkling
+uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model lfm3-1.7b-mixed-inkling
+
+# LFM3-1.7B follow-ups: grounded mixed SFT (Step 1) and mixed-task KL-anchored GRPO (Step 2)
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-judged.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo-eval-facts.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo-eval-judged.toml --dry-run
+uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model lfm3-1.7b-mixed-grounded
+uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model lfm3-1.7b-mixed-grounded-grpo
 
 # Follow-up 1: prompt-only strict-grounding ablation on the mixed SFT adapter
 uv run distill run examples/hf-hub-qa/run-think-mixed-judged-grounded.toml --dry-run
