@@ -1,7 +1,7 @@
 # Qwen3.5-35B-A3B (Parasail) through HF Inference Providers, thinking on with the model card's sampling (teacher profile
 # `qwen3.5-35b-a3b`): a candidate on-policy distillation teacher for the Qwen3.5-4B student (same tokenizer). Evaluated as an
 # API teacher in Pi, like GLM-5.3 (variant `teacher`), billed to `huggingface`. Records carry the provider-pinned
-# model id. Results: README ("Larger Qwen3.5 teachers").
+# model id. Results: README ("Larger Qwen3.5 models as on-policy teachers").
 # Open-ended benchmark: the 51 judged questions (`judged.py`), run-inkling-judged.toml's settings (600 s, 20 tool
 # calls, 4 concurrent, the gemini-4-hydrogen judge billed to `huggingface`).
 #

@@ -1,7 +1,7 @@
 # Qwen3.5-397B-A17B (DeepInfra) through HF Inference Providers, thinking on with the model card's sampling (teacher profile
 # `qwen3.5-397b-a17b`): a candidate on-policy distillation teacher for the Qwen3.5-4B student (same tokenizer). Evaluated as an
 # API teacher in Pi, like GLM-5.3 (variant `teacher`), billed to `huggingface`. Records carry the provider-pinned
-# model id. Results: README ("Larger Qwen3.5 teachers").
+# model id. Results: README ("Larger Qwen3.5 models as on-policy teachers").
 # Factual MCP benchmark: all 377 v2 test questions, run-think.toml's settings (300 s, 15 tool calls, 4 concurrent), on
 # the live HF MCP server (0.5.1; snapshot 0.4.39, see run-lfm3-think.toml).
 #

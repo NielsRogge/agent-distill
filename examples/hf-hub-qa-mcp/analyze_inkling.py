@@ -43,8 +43,9 @@ MODELS["qwen3.5-9b-think"] = {
     task: (f"qwen35-9b-think-{'hf-hub-qa-mcp' if task == 'mcp' else 'hf-hub-qa'}-v2-glm-53-pi-160-eval",
            "episodes/base/test.jsonl") for task in ("mcp", "cli")
 }  # fmt: skip
-# Qwen3.5-397B-A17B and Qwen3.5-35B-A3B through Inference Providers, thinking on (run-qwen35-*.toml, teacher records).
-for _name, _run in {"qwen3.5-397b-a17b": "qwen35-397b-a17b", "qwen3.5-35b-a3b": "qwen35-35b-a3b"}.items():
+# Qwen3.5-397B-A17B, 35B-A3B and 27B through Inference Providers, thinking on (run-qwen35-*.toml, teacher records).
+_API_RUNS = {"qwen3.5-397b-a17b": "qwen35-397b-a17b", "qwen3.5-35b-a3b": "qwen35-35b-a3b", "qwen3.5-27b": "qwen35-27b"}
+for _name, _run in _API_RUNS.items():
     MODELS[_name] = {
         task: (f"{_run}-{'hf-hub-qa-mcp' if task == 'mcp' else 'hf-hub-qa'}-v2-pi-160-eval",
                "episodes/teacher/test.jsonl") for task in ("mcp", "cli")

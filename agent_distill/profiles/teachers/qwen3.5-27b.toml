@@ -1,0 +1,22 @@
+# Qwen3.5-27B (27.8B dense) through HF Inference Providers, pinned to DeepInfra (its only provider, with tool calling,
+# 262k context). Thinking is on by default in Qwen3.5's chat template. Same tokenizer as the Qwen3.5-4B student, and
+# small enough to serve next to it on one GPU (55.6 GB BF16, 30.9 GB FP8).
+#
+# `request_params`: the model card's sampling for thinking mode on general tasks (temperature 1.0, top-p 0.95, top-k
+# 20, min-p 0, presence penalty 1.5), as for qwen3.5-35b-a3b, added by the stage's key proxy because Pi sends none.
+name = "qwen3.5-27b"
+model = "Qwen/Qwen3.5-27B"
+provider = "deepinfra"
+context = 262144
+max_output_tokens = 32768
+request_params = { temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 1.5 }
+notes = "candidate on-policy teacher for Qwen3.5-4B (examples/hf-hub-qa*/run-qwen35-27b*.toml)"
+
+[price]  # USD per 1M tokens: DeepInfra on the router (2026-12-01)
+input = 0.26
+output = 2.6
+
+[traces]
+# CPU XL (1,000 GB disk): Qwen3.5 agents count files with real `hf download`s of whole repos, which overflow
+# cpu-upgrade's 50 GB (see qwen3.5-35b-a3b).
+flavor = "cpu-xl"

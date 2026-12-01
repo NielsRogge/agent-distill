@@ -1,0 +1,32 @@
+# Qwen3.5-27B (DeepInfra) through HF Inference Providers, thinking on with the model card's sampling (teacher profile
+# `qwen3.5-27b`): a candidate on-policy distillation teacher for the Qwen3.5-4B student (same tokenizer). Evaluated as an
+# API teacher in Pi, like GLM-5.3 (variant `teacher`), billed to `huggingface`. Records carry the provider-pinned
+# model id. Results: README ("Larger Qwen3.5 models as on-policy teachers").
+# Factual CLI benchmark: all 377 v2 test questions, run-think.toml's settings (300 s, 15 tool calls, 4 concurrent).
+#
+#   distill run examples/hf-hub-qa/run-qwen35-27b.toml --dry-run
+task = "."
+teacher = "qwen3.5-27b"
+student = "qwen3.5-4b-think"  # names the run; not evaluated (teacher only)
+harness = "pi@1.6.0"
+name = "qwen35-27b-hf-hub-qa-v2-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["test"]
+limit = 377  # every v2 test question
+concurrency = 4  # anonymous Hub API rate limits (teacher evals run at the profile's baseline_concurrency, 4)
+timeout = 300
+max_tool_calls = 15
+variants = ["teacher"]
+
+[budget]
+traces_usd = 8  # teacher API spend cap
+judge_usd = 0
+gpu_usd = 0
