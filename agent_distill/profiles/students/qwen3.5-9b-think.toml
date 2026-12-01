@@ -1,0 +1,37 @@
+# Qwen3.5-9B served with thinking ON: the qwen3.5-4b-think profile at 9B (vLLM's `qwen3` reasoning parser, so reasoning
+# arrives in the reasoning field and never in the visible content; 8,192 output tokens per turn; the paper's decoding,
+# temperature 0.6, top-p 0.95, top-k 20, for evaluation serving only).
+#
+# Evaluated as a candidate on-policy distillation teacher for the 4B student (same tokenizer, served locally):
+# examples/hf-hub-qa/run-qwen35-9b-think*.toml and examples/hf-hub-qa-mcp/run-qwen35-9b-think.toml.
+#
+# Serving: the BF16 checkpoint is 19.3 GB (9.65B parameters, text weights only are loaded); A10G/L4 (24 GB) leave no
+# room for the KV cache at a 65,536-token context. Qwen3.5's hybrid attention (gated DeltaNet plus one full-attention
+# layer in four: 32 KB of KV cache per token) keeps the cache small, so one L40S (48 GB, $1.80/h) is the smallest
+# flavor that fits; set `flavor = "l40sx1"` where it is available. L40S had no capacity for 30+ minutes on 2026-12-01,
+# so the profile uses one A100 (80 GB, $2.50/h), the next flavor that fits. CUDA graphs are on (`enforce_eager =
+# false`): eval decoding is a few concurrent streams, where graphs speed up decoding most.
+name = "qwen3.5-9b-think"
+model = "Qwen/Qwen3.5-9B"
+
+[serve]
+# vLLM 0.34.0: the 2026-12-01 evaluations (and the same-day F2 re-runs in their configs) were served with the job image's
+# 0.34.0 through the PATH lookup PR #39 removed; this pin keeps re-runs on the same version.
+vllm_version = "0.34.0"
+flavor = "a100-large"
+reasoning_parser = "qwen3"
+enforce_eager = false
+max_output_tokens = 8192
+generation_config = { temperature = 0.6, top_p = 0.95, top_k = 20 }
+
+[sft]
+# Mirrors qwen3.5-4b-think (cross-format recipe (a) with KL replay); unused so far. A 9B replay pool would have to be
+# generated first (the shared pool holds Qwen3.5-4B's own generations).
+deps = ["accelerate==1.14.0", "bitsandbytes>=0.49.0", "datasets>=4.0.0", "peft==0.20.0", "torch>=2.7.0",
+        "transformers==5.14.1", "trl==1.9.2", "flash-linear-attention==0.6.0"]
+args = ["--no-4bit", "--max-length", "32768", "--full-trajectory", "--save-steps", "50", "--think-target", "empty",
+        "--strip-visible-text"]
+replay = true
+
+[grpo]
+args = ["--max-concurrent-rollouts", "16"]  # as qwen3.5-9b (host process limits on 2x H200)

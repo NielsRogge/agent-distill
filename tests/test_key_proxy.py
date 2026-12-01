@@ -3,6 +3,7 @@ streams responses through (DESIGN.md §6). Upstream is a fake (httpx MockTranspo
 
 from __future__ import annotations
 
+import json
 import threading
 
 import httpx
@@ -80,3 +81,37 @@ def test_proxy_needs_the_key_in_the_stage_process(monkeypatch) -> None:
     monkeypatch.delenv("TEACHER_KEY", raising=False)
     with pytest.raises(RuntimeError, match="TEACHER_KEY"):
         KeyProxy("https://router.example/v1", "TEACHER_KEY")
+
+
+def test_proxy_adds_missing_body_defaults(monkeypatch) -> None:
+    """A teacher's request params (e.g. sampling) reach upstream; fields the harness set itself are left alone."""
+    monkeypatch.setenv("TEACHER_KEY", REAL_KEY)
+    seen: list[dict] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content) if request.content else {})
+        return httpx.Response(200, content=iter([b"{}"]))  # streamed, as a real upstream
+
+    defaults = {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
+    with KeyProxy("https://router.example/v1", "TEACHER_KEY", transport=httpx.MockTransport(upstream),
+                  body_defaults=defaults) as proxy:  # fmt: skip
+        key = proxy.new_key()
+        client = httpx.Client(trust_env=False, timeout=10)
+        headers = {"Authorization": f"Bearer {key}"}
+        client.post(f"{proxy.url}/chat/completions", json={"model": "m", "messages": []}, headers=headers)
+        client.post(f"{proxy.url}/chat/completions", json={"model": "m", "temperature": 1.0}, headers=headers)
+        client.get(f"{proxy.url}/models", headers=headers)  # no body: forwarded unchanged
+    assert seen[0] == {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "model": "m", "messages": []}
+    assert seen[1] == {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "model": "m"}
+    assert seen[2] == {}
+
+
+def test_teacher_request_params_reach_the_endpoint() -> None:
+    from agent_distill.config import Teacher, load_profile
+    from agent_distill.harnesses.base import teacher_endpoint
+
+    harness = load_profile("harnesses", "pi@1.6.0")
+    teacher = Teacher(name="t", model="org/m", provider="p", request_params={"top_k": 20})
+    endpoint = teacher_endpoint(teacher, harness, bill_to="some-org")
+    assert endpoint.body_defaults == {"top_k": 20} and endpoint.model == "org/m:p"
+    assert teacher_endpoint(Teacher(name="t", model="org/m"), harness).body_defaults == {}

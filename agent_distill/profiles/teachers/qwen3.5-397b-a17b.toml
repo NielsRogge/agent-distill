@@ -1,0 +1,22 @@
+# Qwen3.5-397B-A17B (403B MoE, 17B active) through HF Inference Providers, pinned to DeepInfra (also on Parasail at
+# $0.50/$3.60 and Venice with a 128k context; both support tools). Thinking is on by default in Qwen3.5's chat
+# template; the reasoning arrives as `reasoning_content`. Same tokenizer as the Qwen3.5-4B student.
+#
+# `request_params`: the model card's sampling for thinking mode (temperature 0.6, top-p 0.95, top-k 20, min-p 0,
+# presence penalty 0), added by the stage's key proxy because Pi sends none.
+name = "qwen3.5-397b-a17b"
+model = "Qwen/Qwen3.5-397B-A17B"
+provider = "deepinfra"
+context = 262144
+max_output_tokens = 32768
+request_params = { temperature = 0.6, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 0.0 }
+notes = "candidate on-policy teacher for Qwen3.5-4B (examples/hf-hub-qa*/run-qwen35-397b-*.toml)"
+
+[price]  # USD per 1M tokens: DeepInfra on the router (2026-12-01; cached input $0.22)
+input = 0.45
+output = 3.0
+
+[traces]
+# CPU XL (1,000 GB disk, $1.00/h): Qwen3.5 agents count files with real `hf download`s of whole repos (GGUF
+# included), which overflowed cpu-upgrade's 50 GB and got the 35B-A3B CLI eval evicted after 21 episodes (2026-12-01).
+flavor = "cpu-xl"

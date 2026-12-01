@@ -1,0 +1,32 @@
+# Base Qwen3.5-9B, thinking on (`qwen3.5-9b-think`), with the `hf` CLI and its skill: is it a plausible on-policy
+# distillation teacher for the 4B student (TRL DistillationTrainer needs a local teacher sharing the student's
+# tokenizer)? Eval only, all 377 v2 test questions, with run-think.toml's eval settings (300 s, 15 tool calls,
+# 4 concurrent episodes). Twins: ../hf-hub-qa-mcp/run-qwen35-9b-think.toml (MCP) and run-qwen35-9b-think-judged.toml
+# (51 open-ended questions). Results: README ("Qwen3.5-9B as an on-policy teacher").
+#
+#   distill run examples/hf-hub-qa/run-qwen35-9b-think.toml --dry-run
+task = "."
+teacher = "glm-5.3"  # names the run family; not evaluated here
+student = "qwen3.5-9b-think"
+harness = "pi@1.6.0"
+name = "qwen35-9b-think-hf-hub-qa-v2-glm-53-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["test"]
+limit = 377  # every v2 test question
+concurrency = 4  # anonymous Hub API rate limits
+timeout = 300
+max_tool_calls = 15
+variants = ["base"]
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 12  # one A100 ($2.50/h), 4 h worst case

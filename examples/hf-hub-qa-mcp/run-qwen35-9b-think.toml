@@ -1,0 +1,40 @@
+# Base Qwen3.5-9B, thinking on (`qwen3.5-9b-think`), with the anonymous HF MCP tools: the MCP twin of
+# ../hf-hub-qa/run-qwen35-9b-think.toml (teacher-candidate check for on-policy distillation into the 4B student).
+# Eval only, all 377 v2 test questions, with run-think.toml's eval settings (300 s, 15 tool calls, 4 concurrent).
+#
+# The HF MCP server is 0.5.1 (the snapshot is 0.4.39; see run-lfm3-think.toml and the README), and the grounded mixed
+# 4B student of ../hf-hub-qa/run-think-mixed-grounded.toml ("F2", the best 4B student) had never been evaluated on MCP.
+# So this run also evaluates the F2 adapter under `sft`, on the same server version and day as the 9B. `episodes/sft`
+# in this run's eval dataset is therefore the 4B F2 adapter, not a 9B adapter. Both jobs serve with this profile's
+# settings (qwen3 parser, the same decoding and output cap as qwen3.5-4b-think; CUDA graphs on, one L40S).
+#
+#   distill run examples/hf-hub-qa-mcp/run-qwen35-9b-think.toml --dry-run
+task = "."
+teacher = "glm-5.3"  # names the run family; not evaluated here
+student = "qwen3.5-9b-think"
+harness = "pi@1.6.0"
+name = "qwen35-9b-think-hf-hub-qa-mcp-v2-glm-53-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["test"]
+limit = 377  # every v2 test question
+concurrency = 4  # anonymous MCP rate limits
+timeout = 300
+max_tool_calls = 15
+allow_mcp_drift = true  # live server 0.5.1 vs snapshot 0.4.39; records keep both digests and the live version
+
+[eval.models]
+base = "Qwen/Qwen3.5-9B"
+sft = "Qwen/Qwen3.5-4B+agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora"
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 20  # two A100 jobs ($2.50/h each), 4 h worst case each

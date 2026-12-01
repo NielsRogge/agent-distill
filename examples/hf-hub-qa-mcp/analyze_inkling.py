@@ -8,6 +8,7 @@ cover. Prints a JSON report.
     uv run --extra hub python examples/hf-hub-qa-mcp/analyze_inkling.py --task mcp
     uv run --extra hub python examples/hf-hub-qa-mcp/analyze_inkling.py --task cli --model lfm3-1.7b
     uv run --extra hub python examples/hf-hub-qa-mcp/analyze_inkling.py --task mcp --model lfm3-1.7b --episodes <jsonl>
+    uv run --extra hub python examples/hf-hub-qa-mcp/analyze_inkling.py --task cli --model qwen3.5-9b-think
 """
 
 from __future__ import annotations
@@ -37,6 +38,23 @@ MODELS["lfm3-1.7b-recipe-a"] = {
     for task in ("mcp", "cli")
 }
 MODELS["lfm3-1.7b-mcp051"] = {"mcp": (RECIPE_A.format("hf-hub-qa-mcp"), "episodes/base/test.jsonl")}
+# Base Qwen3.5-9B, thinking on (run-qwen35-9b-think.toml in both examples), the candidate on-policy teacher.
+MODELS["qwen3.5-9b-think"] = {
+    task: (f"qwen35-9b-think-{'hf-hub-qa-mcp' if task == 'mcp' else 'hf-hub-qa'}-v2-glm-53-pi-160-eval",
+           "episodes/base/test.jsonl") for task in ("mcp", "cli")
+}  # fmt: skip
+# Qwen3.5-397B-A17B and Qwen3.5-35B-A3B through Inference Providers, thinking on (run-qwen35-*.toml, teacher records).
+for _name, _run in {"qwen3.5-397b-a17b": "qwen35-397b-a17b", "qwen3.5-35b-a3b": "qwen35-35b-a3b"}.items():
+    MODELS[_name] = {
+        task: (f"{_run}-{'hf-hub-qa-mcp' if task == 'mcp' else 'hf-hub-qa'}-v2-pi-160-eval",
+               "episodes/teacher/test.jsonl") for task in ("mcp", "cli")
+    }  # fmt: skip
+# The grounded mixed 4B student "F2" (../hf-hub-qa/run-think-mixed-grounded.toml); on MCP evaluated next to the 9B on
+# server 0.5.1 (episodes/sft of the 9B MCP run).
+MODELS["f2-grounded"] = {
+    "cli": ("cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-eval", "episodes/sft/test.jsonl"),
+    "mcp": ("qwen35-9b-think-hf-hub-qa-mcp-v2-glm-53-pi-160-eval", "episodes/sft/test.jsonl"),
+}
 BASELINES = {
     "mcp": {
         "qwen-base-nothink": ("qwen35-4b-hf-hub-qa-mcp-v2-glm-53-pi-160-eval", "episodes/base-nothink/test.jsonl"),

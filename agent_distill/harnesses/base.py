@@ -54,6 +54,8 @@ class Endpoint:
     # Also route the harness's auxiliary model calls (e.g. OpenCode 1.x session titles) to this endpoint.
     small_model: bool = False
     session_key: str = ""  # a KeyProxy session key (set by the adapters, never a real credential)
+    # Added by the KeyProxy to each JSON request body that lacks them (keyed endpoints only), e.g. sampling.
+    body_defaults: Mapping[str, Any] = field(default_factory=dict)
 
 
 class Harness(Protocol):
@@ -105,7 +107,8 @@ def teacher_endpoint(teacher: Any, harness: HarnessProfile, bill_to: str = "") -
     native_entry = teacher.opencode_model_entry if harness.name == "opencode" else {}
     return Endpoint(base_url=HF_ROUTER, model=teacher.routed_model, key_env="HF_TOKEN", name=teacher.name,
                     headers=headers, native_id=native_id, native_entry=native_entry, context=teacher.context,
-                    max_output_tokens=teacher.max_output_tokens)  # fmt: skip
+                    max_output_tokens=teacher.max_output_tokens,
+                    body_defaults=dict(getattr(teacher, "request_params", {}) or {}))  # fmt: skip
 
 
 def load_harness(profile: HarnessProfile, **options: Any) -> Harness:

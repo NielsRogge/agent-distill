@@ -75,6 +75,10 @@ class Teacher:
     # Frontier teachers reason before their first tool call (Pi sends no thinking setting, they think anyway); a
     # page-writing turn needed more than 32k tokens in 4 of 12 HTML pilot episodes.
     max_output_tokens: int = 65536
+    # Fields added to every chat-completion request body that does not set them itself, by the stage process's key
+    # proxy (the harness never sees them), e.g. a model's recommended sampling: {temperature = 0.6, top_p = 0.95,
+    # top_k = 20}. Recorded in the run's manifest with the rest of the profile.
+    request_params: dict[str, Any] = field(default_factory=dict)
     price: Price = field(default_factory=Price)
     notes: str = ""
     traces: TraceSettings = field(default_factory=TraceSettings)

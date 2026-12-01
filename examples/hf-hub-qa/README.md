@@ -391,6 +391,122 @@ Spend & published artifacts (**$21.65 GPU** exact runtime × HF Jobs rates + **~
   - Step 1: adapter [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora), factual eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-eval), judged eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval) <!-- pragma: allowlist secret -->
   - Step 2: SFT merged [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-sft-merged`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-sft-merged), GRPO adapter [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-lora`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-lora), GRPO merged [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-merged`](https://huggingface.co/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-pi-160-grpo-merged), factual eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-facts-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-facts-pi-160-eval), judged eval [`cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-judged-pi-160-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-lfm3-17b-think-cfx-a-mixed-grounded-grpo-judged-pi-160-eval) <!-- pragma: allowlist secret -->
 
+### Larger Qwen3.5 models as on-policy teachers (`run-qwen35-*.toml`)
+
+TRL's `DistillationTrainer` does multi-turn on-policy distillation (`environment_factory`), but its teacher must run
+locally and share the student's tokenizer, which rules out GLM-5.3 and Inkling-2-Mini. Every Qwen3.5 checkpoint has
+byte-identical tokenizer files and the same 248,320-token vocabulary as Qwen3.5-4B, so the candidates are the larger
+Qwen3.5 models. A teacher is only useful if it clearly beats the best 4B student, F2 (`run-think-mixed-grounded.toml`),
+especially on the open-ended questions: as a rule of thumb, `>= 40/51` there and no worse on the factual benchmarks.
+
+Setup, all with `pi@1.6.0`, thinking on and each model card's thinking-mode sampling, eval settings as above (factual:
+300 s, 15 tool calls; open-ended: 600 s, 20 tool calls, Gemini judge):
+
+- **Qwen3.5-9B** (`run-qwen35-9b-think.toml`, `run-qwen35-9b-think-judged.toml`, `../hf-hub-qa-mcp/run-qwen35-9b-think.toml`):
+  base model served with vLLM 0.34.0 on one A100 (profile `qwen3.5-9b-think`: the `qwen3.5-4b-think` settings at 9B).
+- **Qwen3.5-397B-A17B** (DeepInfra) and **Qwen3.5-35B-A3B** (Parasail, the provider with tool calling) through HF
+  Inference Providers as API teachers, like GLM-5.3 (`run-qwen35-397b-a17b*.toml`, `run-qwen35-35b-a3b*.toml`). Pi
+  sends no sampling, so the teacher profiles' `request_params` (temperature, top-p, top-k, min-p, presence penalty) are
+  added to each request by the stage's key proxy. Qwen3.5-122B-A10B is not hosted by any provider.
+- **Same-day F2 re-runs.** The live Hub and the judge drift between days (the teacher re-run above flipped 14 of 51
+  rows), and the HF MCP server is now 0.5.1. So F2 was re-evaluated next to the 9B on the open-ended questions and on
+  MCP, where it had never been evaluated (`episodes/sft` of the 9B runs is the 4B F2 adapter).
+
+First record per row, exact two-sided McNemar tests. The 4B thinking base and recipe (a) CLI references cover
+`test[:150]`; the MCP recipe (a) adapter is the MCP-trained one, evaluated on server 0.4.39.
+
+| Model | Factual CLI | Factual MCP | Open-ended | API $ (3 runs) |
+| --- | ---: | ---: | ---: | ---: |
+| Qwen3.5-4B base, thinking | 130/150 | 336/377 | 31/51 | - |
+| Qwen3.5-4B recipe (a) | 145/150 | 370/377 (MCP-trained) | 33/51 | - |
+| Qwen3.5-4B F2 (grounded mixed SFT) | 366/377 | 330/377 (same day, 0.5.1) | 36/51 (32/51 same day) | - |
+| Inkling-2-Mini 8k | 363/377 | 363/377 | 49/51 | - |
+| GLM-5.3 teacher | 375/377 | 363/377 | 43/51 (same-day re-run) | ~$28 |
+| **Qwen3.5-9B** | 338/377 | 362/377 | 36/51 | - (A100: $4.0) |
+| **Qwen3.5-35B-A3B** | 351/377 | 351/377 | 41/51 | $5.5 |
+| **Qwen3.5-397B-A17B** | 352/377 | 358/377 | **47/51** | $11.3 |
+
+Paired against F2 (new model only / F2 only, p):
+
+| vs. F2 | Factual CLI (F2 366) | Factual MCP (F2 330, same day) | Open-ended (F2 36 published / 32 same day) |
+| --- | --- | --- | --- |
+| Qwen3.5-9B | 338: 7 / 35, p = 1.5e-05 | 362: 39 / 7, p = 1.8e-06 | 36: 10 / 10, p = 1.0 / 11 / 7, p = 0.48 |
+| Qwen3.5-35B-A3B | 351: 7 / 22, p = 0.0081 | 351: 37 / 16, p = 0.0055 | 41: 12 / 7, p = 0.36 / 14 / 5, p = 0.064 |
+| Qwen3.5-397B-A17B | 352: 8 / 22, p = 0.016 | 358: 42 / 14, p = 2.3e-04 | 47: 14 / 3, p = 0.013 / 19 / 4, p = 0.0026 |
+
+Against the other references:
+
+| Model vs. | 4B base think | 4B recipe (a) | Inkling-2-Mini 8k | GLM-5.3 |
+| --- | --- | --- | --- | --- |
+| 9B, CLI | 132 vs 130 of 150, p = 0.85 | 132 vs 145 of 150, p = 0.0044 | 11 / 36, p = 3.5e-04 | 1 / 38, p = 1.5e-10 |
+| 9B, MCP | 34 / 8, p = 6.9e-05 | 6 / 14, p = 0.12 | 9 / 10, p = 1.0 | 11 / 12, p = 1.0 |
+| 9B, open-ended | 10 / 5, p = 0.30 | 7 / 4, p = 0.55 | 1 / 14, p = 9.8e-04 | 4 / 11, p = 0.12 (re-run) |
+| 35B-A3B, CLI | 132 vs 130 of 150, p = 0.86 | 132 vs 145 of 150, p = 0.0044 | 12 / 24, p = 0.065 | 2 / 26, p = 3e-06 |
+| 35B-A3B, MCP | 35 / 20, p = 0.058 | 4 / 23, p = 3.1e-04 | 10 / 22, p = 0.05 | 12 / 24, p = 0.065 |
+| 35B-A3B, open-ended | 16 / 6, p = 0.052 | 14 / 6, p = 0.12 | 1 / 9, p = 0.021 | 5 / 7, p = 0.77 (re-run) |
+| 397B-A17B, CLI | 139 vs 130 of 150, p = 0.078 | 139 vs 145 of 150, p = 0.18 | 12 / 23, p = 0.09 | 2 / 25, p = 5.6e-06 |
+| 397B-A17B, MCP | 35 / 13, p = 0.0021 | 6 / 18, p = 0.023 | 9 / 14, p = 0.40 | 11 / 16, p = 0.44 |
+| 397B-A17B, open-ended | 17 / 1, p = 1.4e-04 | 15 / 1, p = 5.2e-04 | 2 / 4, p = 0.69 | 7 / 3, p = 0.34 (re-run) |
+
+Behaviour (first records; thinking = words of `reasoning_content` per episode, median and 90th percentile):
+
+| Model | Calls / episode (CLI, MCP, open-ended, median) | Thinking words / episode, median (p90): CLI / MCP / open-ended | Skill read (CLI) | Reasoning leaks |
+| --- | --- | --- | ---: | ---: |
+| Qwen3.5-4B F2 | 4 / 3 / 7 | 220 (373) / 224 (2,277) / 347 (610) | 377/377 | 0 |
+| GLM-5.3 | 4 / 2 / 5 | 184 (443) / 146 (4,921) / 330 (1,373) | - | 0 |
+| Inkling-2-Mini 8k | 5 / 3 / 5 | 260 (1,051) / 194 (2,213) / 395 (1,352) | - | 0 |
+| Qwen3.5-9B | 4 / 3 / 3 | 166 (435) / 176 (1,067) / 188 (502) | 0/377 | 0 |
+| Qwen3.5-35B-A3B | 5 / 2 / 4 | 191 (420) / 174 (1,143) / 234 (519) | 19/377 | 0 |
+| Qwen3.5-397B-A17B | 4 / 3 / 2 | 164 (415) / 165 (2,006) / 210 (348) | 4/377 | 0 |
+
+- **No overthinking.** The Qwen3.5 models think less than GLM-5.3, Inkling and F2 on every benchmark (medians of
+  160-235 words per episode, short tails), never hit the output-token limit on CLI or open-ended, and never leak
+  reasoning into the answer.
+- **The factual gap is skill use, not knowledge.** The Qwen3.5 models almost never read the `hf-cli` skill (0-19 of
+  377 episodes; F2 reads it every time) and explore by hand instead: their CLI failures are mostly 15-call limits on
+  `base_params` (9B 55/81, 35B 68/81, 397B 65/81; F2 76/81, GLM-5.3 80/81), e.g. walking GGUF repos to their base
+  model. They also `hf download` whole repos (GGUF included) to count files, which overflowed the 50 GB disk of the
+  `cpu-upgrade` teacher jobs: the teacher profiles run on `cpu-xl`.
+- **Open-ended: the 397B is in the teacher's league.** 47/51 is above every Qwen student (p <= 0.013 against F2) and
+  level with GLM-5.3 and Inkling. Its four misses are one each of reference, call limit, grounded gate and judge
+  correctness, with a median of 2 tool calls. The 35B-A3B (41/51) clears the bar but not significantly over F2
+  (p = 0.36; 0.064 against the same-day F2); its misses are mostly the strict grounded gate (5). The 9B ties F2.
+- **MCP.** F2, trained on CLI traces, transfers poorly to MCP (330/377, 58% of its MCP calls fail on server 0.5.1);
+  the MCP-trained recipe (a) adapter (370, server 0.4.39) is the 4B reference there. On MCP the 397B (358), 9B (362)
+  and 35B (351) are level with GLM-5.3 and Inkling (363) and below that adapter (397B: 6 / 18, p = 0.023).
+- **Provider effects.** Parasail rate-limited the 35B-A3B (429s) in 8 CLI and 3 MCP first records; Pi retried and
+  all but one CLI episode still finished (that one counts as a failure). DeepInfra returned none.
+
+**Verdict.** Qwen3.5-9B is not a plausible teacher: it ties F2 on open-ended (36/51) and is worse on factual CLI.
+Qwen3.5-397B-A17B is the only one clearly better than F2 on open-ended (47/51), and Qwen3.5-35B-A3B is a borderline
+candidate (41/51, not significant). Neither beats F2 on factual CLI (both about 352/377 against 366, p <= 0.016), so a
+Qwen3.5 teacher would have to be paired with factual SFT data (or a prompt that makes it read the skill) to keep
+F2's factual accuracy. The 397B does not fit on one GPU (below), so the practical local teacher is the 35B-A3B,
+whose open-ended edge over F2 is not established at 51 questions.
+
+Larger Qwen3.5 checkpoints with the 4B's tokenizer, for local on-policy distillation next to a 4B student (BF16 4B
+weights 9.3 GB plus LoRA training state); GPU prices are HF Jobs', and a run of a few hours is assumed:
+
+| Checkpoint | Parameters (active) | Weights BF16 / FP8 | One GPU next to the 4B? | Rough GPU cost (3-5 h) | Inference Providers |
+| --- | --- | ---: | --- | --- | --- |
+| Qwen3.5-9B | 9.7B dense | 19.3 GB / - | yes: one A100 80 GB or H200 | $8-25 | - |
+| Qwen3.5-27B | 27.8B dense | 55.6 / 30.9 GB | yes: H200 (BF16), A100 80 GB (FP8) | $8-25 | DeepInfra |
+| Qwen3.5-35B-A3B | 36.0B MoE (3B) | 71.9 / 37.5 GB | yes: H200 (BF16 or FP8), A100 80 GB (FP8) | $8-25 | Parasail, Venice |
+| Qwen3.5-122B-A10B | 125.1B MoE (10B) | 250.2 / 127.2 GB | no: FP8 alone fills most of an H200; 2x H200 | $30-50 | not hosted |
+| Qwen3.5-397B-A17B | 403.4B MoE (17B) | 806.8 / ~403 GB | no: 4x H200 for FP8 weights alone | $60-200 | DeepInfra, Parasail, Venice |
+
+Spend: A100 $8.08 (9B and same-day F2 evaluations and smokes), CPU $1.40, Inference Providers $17.0 recorded (397B $11.3, 35B $5.5, smokes $0.2; about 70 episodes of the evicted 397B CLI job were never recorded, roughly $0.6 more), Gemini
+judge under $1 per open-ended run. Evaluations (all public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08)):
+[9B CLI](https://huggingface.co/datasets/agent-distillation-hf/qwen35-9b-think-hf-hub-qa-v2-glm-53-pi-160-eval),
+[9B + F2 MCP](https://huggingface.co/datasets/agent-distillation-hf/qwen35-9b-think-hf-hub-qa-mcp-v2-glm-53-pi-160-eval),
+[9B + F2 open-ended](https://huggingface.co/datasets/agent-distillation-hf/qwen35-9b-think-hf-hub-qa-judged-glm-53-pi-160-eval),
+[397B CLI](https://huggingface.co/datasets/agent-distillation-hf/qwen35-397b-a17b-hf-hub-qa-v2-pi-160-eval),
+[397B MCP](https://huggingface.co/datasets/agent-distillation-hf/qwen35-397b-a17b-hf-hub-qa-mcp-v2-pi-160-eval),
+[397B open-ended](https://huggingface.co/datasets/agent-distillation-hf/qwen35-397b-a17b-hf-hub-qa-judged-pi-160-eval),
+[35B CLI](https://huggingface.co/datasets/agent-distillation-hf/qwen35-35b-a3b-hf-hub-qa-v2-pi-160-eval),
+[35B MCP](https://huggingface.co/datasets/agent-distillation-hf/qwen35-35b-a3b-hf-hub-qa-mcp-v2-pi-160-eval),
+[35B open-ended](https://huggingface.co/datasets/agent-distillation-hf/qwen35-35b-a3b-hf-hub-qa-judged-pi-160-eval). <!-- pragma: allowlist secret -->
+
 ## Running it
 
 ```bash
@@ -459,6 +575,16 @@ uv run distill run examples/hf-hub-qa/run-think-mixed-grounded-judged.toml --dry
 uv run distill run examples/hf-hub-qa/run-think-mixed-grpo.toml --dry-run
 uv run distill run examples/hf-hub-qa/run-think-mixed-grpo-eval-facts.toml --dry-run
 uv run distill run examples/hf-hub-qa/run-think-mixed-grpo-eval-judged.toml --dry-run
+
+# Larger Qwen3.5 models as on-policy teachers: 9B served locally (+ same-day F2 re-runs), 397B-A17B and 35B-A3B
+# through Inference Providers; then the paired analyses
+uv run distill run examples/hf-hub-qa/run-qwen35-9b-think.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-qwen35-9b-think-judged.toml --dry-run
+uv run distill run examples/hf-hub-qa-mcp/run-qwen35-9b-think.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-qwen35-397b-a17b.toml --dry-run          # and -judged, ../hf-hub-qa-mcp/
+uv run distill run examples/hf-hub-qa/run-qwen35-35b-a3b.toml --dry-run            # and -judged, ../hf-hub-qa-mcp/
+uv run --extra hub python examples/hf-hub-qa-mcp/analyze_inkling.py --task cli --model qwen3.5-397b-a17b
+uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model qwen3.5-397b-a17b
 
 # Secondary judged evaluation (teacher pilot / student eval)
 uv run distill run examples/hf-hub-qa/run-judged-pilot.toml --dry-run
