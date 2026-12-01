@@ -23,6 +23,7 @@
 name = "lfm3-1.7b"
 model = "LiquidAI/LFM3-1.7B"
 revision = "1da06bec6a819da10b54c67e5c90972b46d81871"  # reviewed remote code; every stage loads this commit
+trust_remote_code = true  # Lfm3 config/model code from the checkpoint, at the pinned revision only
 
 [serve]
 vllm_version = "0.34.0"

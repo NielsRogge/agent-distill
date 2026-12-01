@@ -190,6 +190,11 @@ class Student:
     # Hub revision of `model` (a commit sha). Set it for checkpoints with custom code (`trust_remote_code`): SFT, the
     # replay pool and evaluation serving of the base model then load exactly the reviewed code and weights.
     revision: str = ""
+    # Run the checkpoint's own Python code (`trust_remote_code`) in the SFT, replay, merge and GRPO stages. Off by
+    # default: only a profile whose model needs custom code opts in, and it must pin `revision` to the reviewed commit.
+    # The opt-in also covers checkpoints derived from the base (merged adapters carry its code files); vLLM serving
+    # takes the same flag from `[serve] vllm_extra_args`.
+    trust_remote_code: bool = False
     notes: str = ""
     requires: list[str] = field(default_factory=list)
     serve: ServeSettings = field(default_factory=ServeSettings)
@@ -198,6 +203,12 @@ class Student:
     merge: MergeSettings = field(default_factory=MergeSettings)
     probe: ProbeSettings = field(default_factory=ProbeSettings)
     grpo: GRPOSettings = field(default_factory=GRPOSettings)
+
+    def __post_init__(self) -> None:
+        if self.trust_remote_code and not self.revision:
+            raise ValueError(
+                f"student {self.name!r}: trust_remote_code needs a pinned `revision` (the reviewed commit)"
+            )
 
     def revision_of(self, model: str) -> str | None:
         """The pinned revision when `model` is this profile's base model (never for merged or other checkpoints)."""

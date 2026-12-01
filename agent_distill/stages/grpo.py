@@ -780,7 +780,10 @@ def train_simple(args: argparse.Namespace, student: Any) -> None:
         resolve(student.sft.train_patch).enable(chunk_size=args.attention_chunk_size)
     model_class = getattr(transformers, student.sft.model_class or "AutoModelForCausalLM")
     model = model_class.from_pretrained(
-        args.model, revision=student.revision_of(args.model), dtype=torch.bfloat16, trust_remote_code=True
+        args.model,
+        revision=student.revision_of(args.model),
+        dtype=torch.bfloat16,
+        trust_remote_code=student.trust_remote_code,
     ).to(device)
     for config in (model.config, getattr(model.config, "text_config", None)):
         if config is not None:

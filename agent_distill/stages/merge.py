@@ -259,7 +259,7 @@ def peft_merge(args: argparse.Namespace, snapshot: Path, student: Any) -> Path:
         torch_dtype=dtype,
         device_map="auto",
         low_cpu_mem_usage=True,
-        trust_remote_code=True,
+        trust_remote_code=student.trust_remote_code,
     )
     model = PeftModel.from_pretrained(model, str(snapshot)).merge_and_unload(safe_merge=True, progressbar=True)
     model.save_pretrained(output, safe_serialization=True, max_shard_size=args.max_shard_size)
@@ -267,12 +267,14 @@ def peft_merge(args: argparse.Namespace, snapshot: Path, student: Any) -> Path:
     base = base_snapshot(args.base_model, revision=revision)
     restore_base_tensors(base, output, adapter_modules(snapshot))
     restore_extra_files(base, output)
-    AutoTokenizer.from_pretrained(args.base_model, revision=revision, trust_remote_code=True).save_pretrained(output)
+    AutoTokenizer.from_pretrained(
+        args.base_model, revision=revision, trust_remote_code=student.trust_remote_code
+    ).save_pretrained(output)
     # vLLM initializes Qwen3.5's processor even for text-only requests; skip for text-only CausalLM checkpoints.
     if model_class_name != "AutoModelForCausalLM" or (base / "preprocessor_config.json").exists():
-        AutoProcessor.from_pretrained(args.base_model, revision=revision, trust_remote_code=True).save_pretrained(
-            output
-        )
+        AutoProcessor.from_pretrained(
+            args.base_model, revision=revision, trust_remote_code=student.trust_remote_code
+        ).save_pretrained(output)
     return output
 
 
