@@ -408,6 +408,9 @@ Setup, all with `pi@1.6.0`, thinking on and each model card's thinking-mode samp
   Inference Providers as API teachers, like GLM-5.3 (`run-qwen35-397b-a17b*.toml`, `run-qwen35-35b-a3b*.toml`). Pi
   sends no sampling, so the teacher profiles' `request_params` (temperature, top-p, top-k, min-p, presence penalty) are
   added to each request by the stage's key proxy. Qwen3.5-122B-A10B is not hosted by any provider.
+- **Qwen3.5-27B** (DeepInfra, its only provider; `run-qwen35-27b*.toml`), evaluated the same way afterwards with the
+  35B-A3B's sampling (the card's general thinking mode). It is the largest dense Qwen3.5 that fits on one GPU next to
+  the 4B student.
 - **Same-day F2 re-runs.** The live Hub and the judge drift between days (the teacher re-run above flipped 14 of 51
   rows), and the HF MCP server is now 0.5.1. So F2 was re-evaluated next to the 9B on the open-ended questions and on
   MCP, where it had never been evaluated (`episodes/sft` of the 9B runs is the 4B F2 adapter).
@@ -425,6 +428,7 @@ First record per row, exact two-sided McNemar tests. The 4B thinking base and re
 | **Qwen3.5-9B** | 338/377 | 362/377 | 36/51 | - (A100: $4.0) |
 | **Qwen3.5-35B-A3B** | 351/377 | 351/377 | 41/51 | $5.5 |
 | **Qwen3.5-397B-A17B** | 352/377 | 358/377 | **47/51** | $11.3 |
+| **Qwen3.5-27B** | **361/377** | 356/377 | **45/51** | $10.0 |
 
 Paired against F2 (new model only / F2 only, p):
 
@@ -433,6 +437,7 @@ Paired against F2 (new model only / F2 only, p):
 | Qwen3.5-9B | 338: 7 / 35, p = 1.5e-05 | 362: 39 / 7, p = 1.8e-06 | 36: 10 / 10, p = 1.0 / 11 / 7, p = 0.48 |
 | Qwen3.5-35B-A3B | 351: 7 / 22, p = 0.0081 | 351: 37 / 16, p = 0.0055 | 41: 12 / 7, p = 0.36 / 14 / 5, p = 0.064 |
 | Qwen3.5-397B-A17B | 352: 8 / 22, p = 0.016 | 358: 42 / 14, p = 2.3e-04 | 47: 14 / 3, p = 0.013 / 19 / 4, p = 0.0026 |
+| Qwen3.5-27B | 361: 9 / 14, p = 0.40 | 356: 41 / 15, p = 6.9e-04 | 45: 12 / 3, p = 0.035 / 16 / 3, p = 0.0044 |
 
 Against the other references:
 
@@ -447,6 +452,9 @@ Against the other references:
 | 397B-A17B, CLI | 139 vs 130 of 150, p = 0.078 | 139 vs 145 of 150, p = 0.18 | 12 / 23, p = 0.09 | 2 / 25, p = 5.6e-06 |
 | 397B-A17B, MCP | 35 / 13, p = 0.0021 | 6 / 18, p = 0.023 | 9 / 14, p = 0.40 | 11 / 16, p = 0.44 |
 | 397B-A17B, open-ended | 17 / 1, p = 1.4e-04 | 15 / 1, p = 5.2e-04 | 2 / 4, p = 0.69 | 7 / 3, p = 0.34 (re-run) |
+| 27B, CLI | 144 vs 130 of 150, p = 0.0066 | 144 vs 145 of 150, p = 1.0 | 10 / 12, p = 0.83 | 2 / 16, p = 0.0013 |
+| 27B, MCP | 35 / 15, p = 0.0066 | 4 / 18, p = 0.0043 | 10 / 17, p = 0.25 | 12 / 19, p = 0.28 |
+| 27B, open-ended | 16 / 2, p = 0.0013 | 15 / 3, p = 0.0075 | 2 / 6, p = 0.29 | 7 / 5, p = 0.77 (re-run) |
 
 Behaviour (first records; thinking = words of `reasoning_content` per episode, median and 90th percentile):
 
@@ -458,6 +466,7 @@ Behaviour (first records; thinking = words of `reasoning_content` per episode, m
 | Qwen3.5-9B | 4 / 3 / 3 | 166 (435) / 176 (1,067) / 188 (502) | 0/377 | 0 |
 | Qwen3.5-35B-A3B | 5 / 2 / 4 | 191 (420) / 174 (1,143) / 234 (519) | 19/377 | 0 |
 | Qwen3.5-397B-A17B | 4 / 3 / 2 | 164 (415) / 165 (2,006) / 210 (348) | 4/377 | 0 |
+| Qwen3.5-27B | 3 / 4 / 3 | 169 (344) / 218 (1,121) / 175 (445) | 23/377 | 0 |
 
 - **No overthinking.** The Qwen3.5 models think less than GLM-5.3, Inkling and F2 on every benchmark (medians of
   160-235 words per episode, short tails), never hit the output-token limit on CLI or open-ended, and never leak
@@ -465,7 +474,7 @@ Behaviour (first records; thinking = words of `reasoning_content` per episode, m
 - **The factual gap is skill use, not knowledge.** The Qwen3.5 models almost never read the `hf-cli` skill (0-19 of
   377 episodes; F2 reads it every time) and explore by hand instead: their CLI failures are mostly 15-call limits on
   `base_params` (9B 55/81, 35B 68/81, 397B 65/81; F2 76/81, GLM-5.3 80/81), e.g. walking GGUF repos to their base
-  model. They also `hf download` whole repos (GGUF included) to count files, which overflowed the 50 GB disk of the
+  model. The 27B is the exception (78/81), with 8 call limits in all. They also `hf download` whole repos (GGUF included) to count files, which overflowed the 50 GB disk of the
   `cpu-upgrade` teacher jobs: the teacher profiles run on `cpu-xl`.
 - **Open-ended: the 397B is in the teacher's league.** 47/51 is above every Qwen student (p <= 0.013 against F2) and
   level with GLM-5.3 and Inkling. Its four misses are one each of reference, call limit, grounded gate and judge
@@ -477,12 +486,13 @@ Behaviour (first records; thinking = words of `reasoning_content` per episode, m
 - **Provider effects.** Parasail rate-limited the 35B-A3B (429s) in 8 CLI and 3 MCP first records; Pi retried and
   all but one CLI episode still finished (that one counts as a failure). DeepInfra returned none.
 
-**Verdict.** Qwen3.5-9B is not a plausible teacher: it ties F2 on open-ended (36/51) and is worse on factual CLI.
-Qwen3.5-397B-A17B is the only one clearly better than F2 on open-ended (47/51), and Qwen3.5-35B-A3B is a borderline
-candidate (41/51, not significant). Neither beats F2 on factual CLI (both about 352/377 against 366, p <= 0.016), so a
-Qwen3.5 teacher would have to be paired with factual SFT data (or a prompt that makes it read the skill) to keep
-F2's factual accuracy. The 397B does not fit on one GPU (below), so the practical local teacher is the 35B-A3B,
-whose open-ended edge over F2 is not established at 51 questions.
+**Verdict.** Qwen3.5-27B is the only candidate that meets the rule of thumb, and it fits on one GPU next to the 4B
+student: 45/51 on open-ended, clearly above F2 (12 / 3, p = 0.035; 16 / 3, p = 0.0044 against the same-day F2), and
+level with F2 on factual CLI (361 vs 366, p = 0.40; 144 vs 145 against recipe (a) on `test[:150]`). Qwen3.5-397B-A17B
+is as strong on open-ended (47/51; 27B vs 397B 2 / 4, p = 0.69) but worse than F2 on factual CLI (p = 0.016) and needs
+at least 4x H200. Qwen3.5-35B-A3B is borderline (41/51, not significant over F2; worse on factual CLI), and Qwen3.5-9B
+is not a plausible teacher (36/51, worse on factual CLI). Like the other Qwen3.5 models, the 27B rarely reads the
+`hf-cli` skill (23/377), which on-policy distillation would have to live with or prompt for.
 
 Larger Qwen3.5 checkpoints with the 4B's tokenizer, for local on-policy distillation next to a 4B student (BF16 4B
 weights 9.3 GB plus LoRA training state); GPU prices are HF Jobs', and a run of a few hours is assumed:
@@ -495,8 +505,9 @@ weights 9.3 GB plus LoRA training state); GPU prices are HF Jobs', and a run of 
 | Qwen3.5-122B-A10B | 125.1B MoE (10B) | 250.2 / 127.2 GB | no: FP8 alone fills most of an H200; 2x H200 | $30-50 | not hosted |
 | Qwen3.5-397B-A17B | 403.4B MoE (17B) | 806.8 / ~403 GB | no: 4x H200 for FP8 weights alone | $60-200 | DeepInfra, Parasail, Venice |
 
-Spend: A100 $8.08 (9B and same-day F2 evaluations and smokes), CPU $1.40, Inference Providers $17.0 recorded (397B $11.3, 35B $5.5, smokes $0.2; about 70 episodes of the evicted 397B CLI job were never recorded, roughly $0.6 more), Gemini
-judge under $1 per open-ended run. Evaluations (all public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08)):
+Spend: A100 $8.08 (9B and same-day F2 evaluations and smokes); CPU about $3.4; Inference Providers $27.0 recorded
+(397B $11.3, 27B $10.0, 35B $5.5, smokes $0.3; about 70 episodes of the evicted 397B CLI job were never recorded,
+roughly $0.6 more); Gemini judge under $1 per open-ended run. Evaluations (all public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08)):
 [9B CLI](https://huggingface.co/datasets/agent-distillation-hf/qwen35-9b-think-hf-hub-qa-v2-glm-53-pi-160-eval),
 [9B + F2 MCP](https://huggingface.co/datasets/agent-distillation-hf/qwen35-9b-think-hf-hub-qa-mcp-v2-glm-53-pi-160-eval),
 [9B + F2 open-ended](https://huggingface.co/datasets/agent-distillation-hf/qwen35-9b-think-hf-hub-qa-judged-glm-53-pi-160-eval),
@@ -505,7 +516,10 @@ judge under $1 per open-ended run. Evaluations (all public, in [Hub QA · Qwen3.
 [397B open-ended](https://huggingface.co/datasets/agent-distillation-hf/qwen35-397b-a17b-hf-hub-qa-judged-pi-160-eval),
 [35B CLI](https://huggingface.co/datasets/agent-distillation-hf/qwen35-35b-a3b-hf-hub-qa-v2-pi-160-eval),
 [35B MCP](https://huggingface.co/datasets/agent-distillation-hf/qwen35-35b-a3b-hf-hub-qa-mcp-v2-pi-160-eval),
-[35B open-ended](https://huggingface.co/datasets/agent-distillation-hf/qwen35-35b-a3b-hf-hub-qa-judged-pi-160-eval). <!-- pragma: allowlist secret -->
+[35B open-ended](https://huggingface.co/datasets/agent-distillation-hf/qwen35-35b-a3b-hf-hub-qa-judged-pi-160-eval),
+[27B CLI](https://huggingface.co/datasets/agent-distillation-hf/qwen35-27b-hf-hub-qa-v2-pi-160-eval),
+[27B MCP](https://huggingface.co/datasets/agent-distillation-hf/qwen35-27b-hf-hub-qa-mcp-v2-pi-160-eval),
+[27B open-ended](https://huggingface.co/datasets/agent-distillation-hf/qwen35-27b-hf-hub-qa-judged-pi-160-eval). <!-- pragma: allowlist secret -->
 
 ## Running it
 
