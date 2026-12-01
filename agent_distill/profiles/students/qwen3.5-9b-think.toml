@@ -15,6 +15,9 @@ name = "qwen3.5-9b-think"
 model = "Qwen/Qwen3.5-9B"
 
 [serve]
+# vLLM 0.34.0: the 2026-12-01 evaluations (and the same-day F2 re-runs in their configs) were served with the job image's
+# 0.34.0 through the PATH lookup PR #39 removed; this pin keeps re-runs on the same version.
+vllm_version = "0.34.0"
 flavor = "a100-large"
 reasoning_parser = "qwen3"
 enforce_eager = false
