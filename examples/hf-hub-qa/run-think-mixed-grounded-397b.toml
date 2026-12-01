@@ -1,0 +1,44 @@
+# F2's recipe with Qwen3.5-397B-A17B's open-ended traces: identical to `run-think-mixed-grounded.toml` (F2: recipe (a)
+# with KL replay, the same 597 accepted factoid GLM-5.3 traces, `--max-tool-calls 12`, the same replay pool and
+# seed), except that the open-ended traces come from Qwen3.5-397B-A17B (`run-qwen35-397b-open-ended-traces.toml`, 47/51
+# on the judged questions itself) instead of GLM-5.3, rewritten to be strictly tool-grounded by
+# `rewrite_grounded_traces.py` exactly as F2's (GLM-5.3 rewriter, re-scored at correctness >= 8/10).
+# Judged evaluation: `run-think-mixed-grounded-397b-judged.toml`. Results: README.
+#
+#   distill run examples/hf-hub-qa/run-think-mixed-grounded-397b.toml --dry-run
+task = "."
+teacher = "glm-5.3"  # the factoid traces' teacher; the open-ended traces are the 397B's (`[sft] args`)
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-v2-pi-160"
+stages = ["sft", "eval"]
+
+[repos]
+traces = "agent-distillation-hf/qwen35-4b-hf-hub-qa-v2-glm-53-pi-160-traces"  # run.toml's 600 accepted factoid traces
+replay = "agent-distillation-hf/qwen35-4b-think-replay-openr1-oasst"  # shared by every Qwen3.5-4B (thinking) run
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[sft]
+args = [
+  "--traces-repo", "agent-distillation-hf/qwen35-397b-a17b-hf-hub-qa-open-ended-grounded-pi-160-traces",
+  "--max-tool-calls", "12",
+]
+timeout = "210m"  # 8 passes over ~800 mixed traces: ~2 h on one H200
+
+[eval]
+splits = ["test"]
+limit = 377  # all v2 test questions
+concurrency = 4  # anonymous Hub API rate limits
+timeout = 300
+max_tool_calls = 15
+variants = ["sft"]
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 20  # per stage, worst case on one H200 (SFT ~2 h; eval ~40 min)
