@@ -37,7 +37,7 @@ def stage_venv(tmp_path, monkeypatch):
     venv_bin.mkdir(parents=True)
     monkeypatch.setattr(sys, "executable", str(venv_bin / "python"))
     image_bin = tmp_path / "opt-venv" / "bin"
-    fake_vllm(image_bin / "vllm", "0.34.0")
+    fake_vllm(image_bin / "vllm", "0.35.0")
     monkeypatch.setenv("PATH", f"{image_bin}:/usr/bin:/bin")
     return venv_bin
 
@@ -158,7 +158,7 @@ def test_the_dataset_card_names_the_serving_vllm() -> None:
 
 
 def test_eval_main_serves_the_pinned_vllm_and_records_it(tmp_path, monkeypatch, stage_venv) -> None:
-    pinned = fake_vllm(stage_venv / "vllm", "0.33.0")
+    pinned = fake_vllm(stage_venv / "vllm", "0.34.0")
     started: list[list[str]] = []
     plans: list[common.Plan] = []
     published: list[dict] = []
@@ -183,7 +183,7 @@ def test_eval_main_serves_the_pinned_vllm_and_records_it(tmp_path, monkeypatch, 
 
     monkeypatch.setattr(eval_stage.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(eval_stage, "wait_for_vllm", lambda proc: None)
-    monkeypatch.setattr(serving, "served_version", lambda url: "0.33.0")
+    monkeypatch.setattr(serving, "served_version", lambda url: "0.34.0")
     monkeypatch.setattr(eval_stage, "select_rows", lambda task, split, **kwargs: [{"arxiv_id": "1"}])
     monkeypatch.setattr(eval_stage, "run_episodes", fake_run_episodes)
     monkeypatch.setattr(eval_stage, "publish", lambda *args, **kwargs: published.append(kwargs))
@@ -193,9 +193,9 @@ def test_eval_main_serves_the_pinned_vllm_and_records_it(tmp_path, monkeypatch, 
     (command,) = started
     assert command[0] == str(pinned)  # never the image's /opt/venv/bin/vllm, although it is first on the PATH
     (plan,) = plans
-    assert plan.metadata == {"vllm_version": "0.33.0", "vllm_pin": "0.33.0"}
+    assert plan.metadata == {"vllm_version": "0.34.0", "vllm_pin": "0.34.0"}
     summary = json.loads(next((tmp_path / "eval" / "summaries").rglob("*.json")).read_text())
-    assert summary["vllm"] == {"vllm_version": "0.33.0", "vllm_pin": "0.33.0"}
+    assert summary["vllm"] == {"vllm_version": "0.34.0", "vllm_pin": "0.34.0"}
 
 
 # --------------------------------------------------------------------------------------------------

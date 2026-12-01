@@ -353,6 +353,11 @@ class Harness(Protocol):
   - The version that served (`vllm_version`, `vllm_pin`, and `vllm_mismatch_allowed` when the override was used)
     is in every episode's metadata and Pi session header (students and self-served teachers), the stage summaries
     and the dataset card. The run manifest records each profile's pin and whether the override is on.
+  - Before this was enforced (PR #39), evaluation, probe and self-served teacher jobs on the `huggingface/trl`
+    image served the image's vLLM, not the profile's pin: the evaluations behind the published Qwen3.5 tables ran
+    vLLM 0.34.0 (TRL image 1.19.0, from 2026-11-25; their job logs), jobs on older images got 0.33.0, and GRPO
+    rollouts, replay pools and CoT-proxy annotations ran the 0.33.0 pin. The Qwen3.5 profiles (and the default)
+    now pin 0.34.0, so those evaluations reproduce; GRPO, replay and annotate move to 0.34.0 too.
 - **No mixing of versions.**
   - Repo names contain the harness and its version.
   - The `sft` stage refuses traces from different `harness@version` pairs.

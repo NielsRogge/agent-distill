@@ -210,7 +210,7 @@ def test_eval_publish_refuses_a_public_repo(tmp_path, hub, public) -> None:
 
 
 def test_eval_main_publishes_what_finished_when_a_label_fails(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(serving, "served_version", lambda url: "0.33.0")  # --no-serve: the server's /version
+    monkeypatch.setattr(serving, "served_version", lambda url: "0.34.0")  # --no-serve: the server's /version
     published: list[tuple] = []
 
     async def failing_run_label(harness, task, rows, endpoint, writer, plan, **kwargs):
@@ -308,7 +308,7 @@ def test_a_refused_checkpoint_upload_stops_the_episode_loop(tmp_path, hub, refus
 
 
 def test_eval_main_exits_with_an_error_when_a_checkpoint_upload_is_refused(tmp_path, monkeypatch, hub) -> None:
-    monkeypatch.setattr(serving, "served_version", lambda url: "0.33.0")  # --no-serve: the server's /version
+    monkeypatch.setattr(serving, "served_version", lambda url: "0.34.0")  # --no-serve: the server's /version
     hub.repos["org/run-eval"] = {"private": False, "files": []}
     harness = BlockingHarness()
     task = SimpleNamespace(**vars(TASK), dataset=SimpleNamespace(repo="org/data"), judge="")
@@ -406,7 +406,7 @@ def test_eval_jobs_install_locked_requirements() -> None:
     lines = job.command.splitlines()
     locked = lines.index("uv pip install -q --python /work/venv/bin/python --require-hashes -r /work/requirements.txt")
     wheel = lines.index('uv pip install -q --python /work/venv/bin/python --no-deps "$WHEEL"')
-    runtime = next(i for i, line in enumerate(lines) if "vllm==0.33.0" in line)
+    runtime = next(i for i, line in enumerate(lines) if "vllm==0.34.0" in line)
     # The runtime stack is resolved with the wheel, not under the lock's constraints (its pins win, e.g. a
     # huggingface-hub below 2.0 for transformers 5.14).
     assert locked < wheel < runtime and '"$WHEEL"' in lines[runtime] and "constraints" not in lines[runtime]

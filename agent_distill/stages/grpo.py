@@ -46,7 +46,7 @@ from agent_distill.hub_collection import join_collection
 logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("agent-distill-grpo")
 
-VLLM_VERSION = "0.33.0"
+VLLM_VERSION = "0.34.0"  # the pipeline passes the profile's pin
 POLICY = "policy"
 QWEN35_LANGUAGE_LORA_REGEX = (
     r".*language_model.*\.(down_proj|gate_proj|in_proj_a|in_proj_b|in_proj_qkv|in_proj_z|k_proj|o_proj|out_proj|"

@@ -98,7 +98,7 @@ class Teacher:
 class ServeSettings:
     image: str = DEFAULT_TRAIN_IMAGE
     vllm: str = "pep723"  # "pep723": install vllm==vllm_version; "image": use the image's `vllm`
-    vllm_version: str = "0.33.0"
+    vllm_version: str = "0.34.0"  # the version the Qwen3.5 evaluations published before PR #39 were served with
     flavor: str = "h200"
     timeout: str = "4h"
     deps: list[str] = field(default_factory=list)
