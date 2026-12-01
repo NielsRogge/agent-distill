@@ -37,6 +37,8 @@ class DatasetSpec:
     # Label datasets `distill rescore` reads rows from, in precedence order (the first dataset holding a row id
     # wins); default: `repo` alone. E.g. v1 labels first, then a later dataset for rows v1 lacks (test_hard).
     label_repos: tuple[str, ...] = ()
+    # Optional row loader `(split) -> list[Row]` for composite tasks combining multiple Hub datasets.
+    loader: Callable[[str], list[Row]] | None = None
 
 
 @dataclass(frozen=True)

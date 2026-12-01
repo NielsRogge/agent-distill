@@ -13,14 +13,14 @@ Given an arXiv paper, find its official GitHub repository and project page. This
 
 ### Tier 2 evaluation results (`opencode@1.2.4`)
 
-Three independent runs per model on 42 fully scoreable test papers (84 fields; 180 s, 15 tool calls, concurrency 8, vLLM 0.33.0, `workspace_prefix = "url-eval-"`):
+Three independent runs per model on 42 fully scoreable test papers (84 fields; 180 s, 15 tool calls, concurrency 8, vLLM 0.34.0, `workspace_prefix = "url-eval-"`):
 
 | Model | Run 1 | Run 2 | Run 3 | Mean ± SD | `url-extraction` ref |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Qwen3.5-9B (base) | 79.8% | 81.0% | 78.6% | 79.8 ± 1.2% | 75.0% |
 | Qwen3.5-9B (SFT + GRPO, Kimi traces) | 82.1% | 86.9% | 89.3% | **86.1 ± 3.6%** | 82.1% |
 
-On paired papers across all 3 runs, GRPO alone passed 27 vs. base alone 5 (two-sided sign test `p = 0.0001`), and scored more correct fields on 23 papers vs. 9. Both models sit near the top of the ±5-point band because vLLM 0.33.0 scores slightly higher than `url-extraction`'s unpinned serving stack.
+On paired papers across all 3 runs, GRPO alone passed 27 vs. base alone 5 (two-sided sign test `p = 0.0001`), and scored more correct fields on 23 papers vs. 9. Both models sit near the top of the ±5-point band because this serving stack scores slightly higher than `url-extraction`'s unpinned one. These runs were served with vLLM 0.34.0, the job image's (their job logs; this README said 0.33.0, the profile's pin at the time, which the eval stage did not yet enforce, see PR #39); the Qwen3.5 profiles now pin 0.34.0.
 
 ## Task and rubrics
 

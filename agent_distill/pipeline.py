@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agent_distill import jobs
+from agent_distill import jobs, serving
 from agent_distill.config import BUILTIN_PROFILES, UV_IMAGE, RunConfig, load_profile, load_run, slugify
 from agent_distill.mcp import ALLOW_DRIFT_ENV
 from agent_distill.task import Task, load_task
@@ -311,8 +311,27 @@ def model_collection_args(run: Run, suffix: str) -> list[str]:
 
 
 def image_vllm(student: Any) -> list[str]:
-    """`--vllm-binary` for students whose image ships its own vLLM (`[serve] vllm = "image"`), else nothing."""
+    """`--vllm-binary` for students whose image ships its own vLLM (`[serve] vllm = "image"`), resolved to a path in
+    the job's shell; else nothing: the stage runs the `vllm==<pin>` installed next to its own Python, never a `vllm`
+    found on the PATH (the default image puts its own, unpinned vLLM first there)."""
     return ["--vllm-binary", '"$(command -v vllm)"'] if student.serve.vllm == "image" else []
+
+
+def vllm_override(run: Run) -> list[str]:
+    """`--allow-vllm-mismatch` for every serving job of a run that allows it (recorded in the manifest)."""
+    return [serving.MISMATCH_FLAG] if run.config.allow_vllm_mismatch else []
+
+
+def serving_manifest(run: Run) -> dict[str, Any]:
+    """The run manifest's vLLM pins (each job checks its real version against them and records it per episode)."""
+    pins: dict[str, Any] = {"allow_vllm_mismatch": run.config.allow_vllm_mismatch}
+    profiles = {"student": run.config.student and student_profile(run),
+                "teacher": run.config.teacher and teacher_profile(run)}  # fmt: skip
+    for role, profile in profiles.items():
+        if profile and profile.serve is not None:
+            pins[role] = {"profile": profile.name, "vllm_pin": serving.pin_of(profile.serve),
+                          "image": profile.serve.image}  # fmt: skip
+    return pins
 
 
 def served_job(
@@ -333,7 +352,7 @@ def served_job(
     if serve.vllm != "image":
         deps.append(f"vllm=={serve.vllm_version}")
     full = [*common_args(run), "--student", jobs.q(run.config.student), "--model", jobs.q(model),
-            *image_vllm(student), *args, *output_args(run, "eval"),
+            *image_vllm(student), *vllm_override(run), *args, *output_args(run, "eval"),
             *judge_args(run)]  # fmt: skip
     if adapter:
         full += ["--adapter", jobs.q(adapter), "--adapter-label", jobs.q(label), "--adapter-only"]
@@ -395,9 +414,19 @@ def eval_jobs(run: Run, rev: str) -> list[jobs.Job]:
     return built
 
 
-def teacher_job(run: Run, rev: str, stage: str, name: str, args: list[str], minutes: float) -> jobs.Job:
+def teacher_job(
+    run: Run, rev: str, stage: str, name: str, args: list[str], minutes: float, *, timeout: str = ""
+) -> jobs.Job:
     teacher = teacher_profile(run)
-    full = [*common_args(run), "--teacher", jobs.q(run.config.teacher), *args,
+    serve = teacher.serve
+    deps: list[str] = []
+    serve_args: list[str] = []
+    if serve is not None:
+        deps = list(serve.deps)
+        if serve.vllm != "image":
+            deps.append(f"vllm=={serve.vllm_version}")
+        serve_args = [*image_vllm(teacher), *vllm_override(run)]
+    full = [*common_args(run), "--teacher", jobs.q(run.config.teacher), *serve_args, *args,
             *output_args(run, "traces" if stage == "traces" else "eval"),
             *judge_args(run, bill_to=False)]  # fmt: skip
     if run.config.hub.bill_to:
@@ -405,16 +434,19 @@ def teacher_job(run: Run, rev: str, stage: str, name: str, args: list[str], minu
     command = "\n".join(
         [
             jobs.prelude(run.repo("code"), rev, run.task.job_setup, run.task.commands),
-            jobs.python_module("agent_distill.stages.traces", full),
+            jobs.python_module("agent_distill.stages.traces", full, deps=deps),
             f"echo {stage.upper()}_DONE",
         ]
     )
+    image = serve.image if serve is not None else UV_IMAGE
+    flavor = serve.flavor if serve is not None else teacher.traces.flavor
+    job_timeout = timeout or (serve.timeout if serve is not None else teacher.traces.timeout)
     return jobs.Job(
         stage,
         name[:90],
-        UV_IMAGE,
-        teacher.traces.flavor,
-        teacher.traces.timeout,
+        image,
+        flavor,
+        job_timeout,
         command,
         expected_minutes=minutes,
         secret_envs=judge_secrets(run),
@@ -450,7 +482,8 @@ def teacher_eval_job(run: Run, rev: str, split: str) -> jobs.Job:
     ]
     if run.config.budget.traces_usd:
         args += ["--budget-usd", str(run.config.budget.traces_usd)]
-    minutes = settings.limit * TRACE_MINUTES_PER_EPISODE / max(1, teacher.traces.baseline_concurrency)
+    startup = VLLM_STARTUP_MINUTES if teacher.serve is not None else 0
+    minutes = startup + settings.limit * TRACE_MINUTES_PER_EPISODE / max(1, teacher.traces.baseline_concurrency)
     return teacher_job(run, rev, "eval", f"{run.name}-eval-teacher-{slugify(split)}", args, minutes)
 
 
@@ -458,6 +491,7 @@ def trace_jobs(run: Run, rev: str) -> list[jobs.Job]:
     teacher = teacher_profile(run)
     settings = run.config.traces
     shards = settings.shards or teacher.traces.shards
+    concurrency = settings.concurrency or teacher.traces.concurrency
     budget = run.config.budget.traces_usd
     built = []
     for index in range(shards):
@@ -477,11 +511,16 @@ def trace_jobs(run: Run, rev: str) -> list[jobs.Job]:
             args += ["--limit", str(settings.limit)]
         if settings.attempts:
             args += ["--attempts", str(settings.attempts)]
+        if settings.concurrency:
+            args += ["--concurrency", str(settings.concurrency)]
         if budget:
             args += ["--budget-usd", f"{budget / shards:.4f}"]
         rows = (settings.limit or 1000) / shards
-        minutes = rows * TRACE_MINUTES_PER_EPISODE / max(1, teacher.traces.concurrency)
-        built.append(teacher_job(run, rev, "traces", f"{run.name}-traces-{index}", args, minutes))
+        startup = VLLM_STARTUP_MINUTES if teacher.serve is not None else 0
+        minutes = startup + rows * TRACE_MINUTES_PER_EPISODE / max(1, concurrency)
+        built.append(
+            teacher_job(run, rev, "traces", f"{run.name}-traces-{index}", args, minutes, timeout=settings.timeout)
+        )
     return built
 
 
@@ -506,6 +545,7 @@ def vllm_job(run: Run, rev: str, stage: str, module: str, args: list[str], flavo
     student = student_profile(run)
     serve = student.serve
     deps = [*serve.deps, *([] if serve.vllm == "image" else [f"vllm=={serve.vllm_version}"]), "datasets>=4.0.0"]
+    args = [*args, "--vllm-version", jobs.q(serving.pin_of(serve)), *vllm_override(run)]
     command = "\n".join(
         [
             jobs.prelude(run.repo("code"), rev),
@@ -578,7 +618,7 @@ def sft_jobs(run: Run, rev: str) -> list[jobs.Job]:
             "sft",
             f"{run.name}-sft"[:90],
             student.sft.image,
-            student.sft.flavor,
+            run.config.sft.flavor or student.sft.flavor,
             run.config.sft.timeout or student.sft.timeout,
             command,
             expected_minutes=jobs.timeout_minutes(run.config.sft.timeout or student.sft.timeout) / 2,
@@ -652,6 +692,7 @@ def grpo_jobs(run: Run, rev: str) -> list[jobs.Job]:
         jobs.q(run.repo("traces")),
         *image_vllm(student),
         *([] if student.serve.vllm == "image" else ["--vllm-version", jobs.q(student.serve.vllm_version)]),
+        *vllm_override(run),
         *GRPO_RECIPE,
         *judge_args(run),
         *[jobs.q(a) for a in grpo.args],
@@ -936,6 +977,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="Evaluate this model under LABEL (repeatable; replaces [eval] models)",
     )
     parser.add_argument("--set", action="append", default=[], metavar="KEY=JSON", help="Override any run.toml key")
+    parser.add_argument(
+        "--allow-vllm-mismatch",
+        action="store_true",
+        help="Serve even when a job's vLLM is not its profile's pinned version (warns; recorded in the manifest "
+        "and in every episode)",
+    )
     return parser.parse_args(argv)
 
 
@@ -955,6 +1002,8 @@ def overrides(args: argparse.Namespace) -> dict[str, Any]:
         values["eval.limit"] = args.limit
     if args.eval_model:
         values["eval.models"] = dict(item.split("=", 1) for item in args.eval_model)
+    if args.allow_vllm_mismatch:
+        values["allow_vllm_mismatch"] = True
     return values
 
 
@@ -1065,7 +1114,7 @@ def main(argv: list[str] | None = None) -> int:
                     "task": run.task.name, "task_version": run.task.version,
                     "mcp": [server.summary() for server in run.task.mcp_servers],
                     "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    "residual_risks": list(jobs.RESIDUAL_RISKS)}  # fmt: skip
+                    "residual_risks": list(jobs.RESIDUAL_RISKS), "serving": serving_manifest(run)}  # fmt: skip
         if args.dry_run:
             for risk in jobs.RESIDUAL_RISKS:
                 print(f"[dry-run] residual risk: {risk}")

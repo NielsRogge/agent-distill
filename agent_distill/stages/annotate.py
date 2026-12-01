@@ -27,7 +27,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agent_distill import cot_proxy
+from agent_distill import cot_proxy, serving
 from agent_distill.credentials import record_line
 from agent_distill.hub_collection import join_collection
 
@@ -96,6 +96,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--output-repo", default="")
     parser.add_argument("--collection", default="")
     parser.add_argument("--collection-note", default="")
+    parser.add_argument(
+        "--vllm-version",
+        required=True,
+        help="The pinned vLLM version ('image': the image's own), checked before loading the model",
+    )
+    parser.add_argument(serving.MISMATCH_FLAG, action="store_true",
+                        help="Run even when vLLM is not --vllm-version (warns; recorded in the manifest)")  # fmt: skip
     return parser.parse_args(argv)
 
 
@@ -115,6 +122,8 @@ def main(argv: list[str] | None = None) -> None:
     print(f"{len(items)} assistant turns in {len(records)} accepted trajectories, "
           f"{sum(bool(i['thought']) for i in items)} with reasoning", flush=True)  # fmt: skip
 
+    runtime = serving.check_imported(args.vllm_version,
+                                     allow_mismatch=args.allow_vllm_mismatch)  # fmt: skip
     from vllm import LLM, SamplingParams
 
     llm = LLM(model=args.model, max_model_len=args.max_model_len, gpu_memory_utilization=0.85)
@@ -147,6 +156,7 @@ def main(argv: list[str] | None = None) -> None:
                 "too_long_for_annotator": skipped, "decoding": {"temperature": args.temperature, "top_p": args.top_p,
                                                                 "top_k": args.top_k, "max_tokens": args.max_tokens},
                 "prompt": cot_proxy.SYSTEM_PROMPT}  # fmt: skip
+    manifest["vllm"] = runtime.metadata()
     print(json.dumps({k: v for k, v in manifest.items() if k != "prompt"}), flush=True)
     out = args.output_dir / "summaries"
     out.mkdir(parents=True, exist_ok=True)

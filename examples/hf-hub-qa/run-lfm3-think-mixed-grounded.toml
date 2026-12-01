@@ -1,0 +1,44 @@
+# LFM3-1.7B recipe (a) mixed factual + strictly tool-grounded open-ended SFT (F2 recipe for LFM3-1.7B).
+# Mirrors `run-think-mixed-grounded.toml` (597 factual GLM-5.3 traces + 194 grounded-rewritten open-ended traces,
+# filtered to <= 12 tool calls) with the LFM3-1.7B profile defaults and KL replay pool.
+# SFT overrides flavor to `l40sx1` (48 GB, $1.80/h, ~3.3 h) so 791 mixed traces stay well under timeout;
+# eval runs on `l4x1` ($0.80/h) from `lfm3-1.7b.toml`.
+#
+#   distill run examples/hf-hub-qa/run-lfm3-think-mixed-grounded.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "lfm3-1.7b"
+harness = "pi@1.6.0"
+name = "cursor-lfm3-17b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160"
+stages = ["sft", "eval"]
+
+[repos]
+traces = "agent-distillation-hf/qwen35-4b-hf-hub-qa-v2-glm-53-pi-160-traces"  # 600 accepted factoid traces
+replay = "agent-distillation-hf/lfm3-17b-replay-openr1-oasst"  # shared LFM3-1.7B KL-replay pool
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-lfm3-6b0a9eca04b0c6fbf2d136bd"
+raw_logs = false
+
+[sft]
+flavor = "l40sx1"
+timeout = "5h"
+args = [
+  "--traces-repo", "agent-distillation-hf/cursor-qwen35-4b-think-hf-hub-qa-open-ended-grounded-glm-53-pi-160-traces",
+  "--max-tool-calls", "12",
+]
+
+[eval]
+splits = ["test"]
+limit = 377
+concurrency = 4
+timeout = 300
+max_tool_calls = 15
+variants = ["sft"]
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 12

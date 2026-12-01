@@ -22,17 +22,29 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import shlex
+import subprocess
 from pathlib import Path
 from typing import Any
 
+from agent_distill import serving
 from agent_distill.config import load_profile
-from agent_distill.harnesses.base import default_cache, load_harness, teacher_endpoint
+from agent_distill.harnesses.base import Endpoint, default_cache, load_harness, teacher_endpoint
 from agent_distill.reasoning import LeakGuard
 from agent_distill.records import RecordWriter, raw_root_for, read_jsonl, summarize_records
 from agent_distill.rubrics import ErrorBudget
 from agent_distill.rubrics.judge import make_judge_runner
 from agent_distill.stages.common import Plan, progress, resume_from_hub, run_episodes, shard
-from agent_distill.stages.eval import checkpoint, publish, refuse_public, select_rows
+from agent_distill.stages.eval import (
+    VLLM_PORT,
+    checkpoint,
+    publish,
+    refuse_public,
+    select_rows,
+    stop_process,
+    vllm_command,
+    wait_for_vllm,
+)
 from agent_distill.task import Limits, load_task
 
 
@@ -80,6 +92,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Stop once more than this share of episodes (after 20) leaked reasoning (</think>) into "
                              "their visible content; negative: never stop, only warn and count")  # fmt: skip
     parser.add_argument("--cache", type=Path, default=None, help="Binary cache (default: the per-user cache)")
+    parser.add_argument("--vllm-binary", default="",
+                        help="Path of the vLLM for self-served teacher profiles ([serve]; default: the one installed "
+                             "next to this Python, the profile's pin)")  # fmt: skip
+    parser.add_argument(serving.MISMATCH_FLAG, action="store_true",
+                        help="Serve a self-served teacher with a vLLM not its pin (warns; recorded)")  # fmt: skip
+    parser.add_argument("--no-serve", action="store_true",
+                        help="Use an already running vLLM on port 8000 for a self-served teacher profile")  # fmt: skip
     return parser.parse_args(argv)
 
 
@@ -133,13 +152,41 @@ def main(argv: list[str] | None = None) -> None:
         ),
         extra={"split": args.split, "teacher": teacher.name},
     )
-    endpoint = teacher_endpoint(teacher, profile, args.bill_to)
-    print(
-        f"{len(rows)} rows of {task.dataset.repo}:{args.split}; teacher {teacher.routed_model}; harness "
-        f"{profile.id}; billed to {args.bill_to or 'the token owner'}",
-        flush=True,
-    )
+    server = None
+    runtime: serving.VllmRuntime | None = None
+    if teacher.serve is not None:
+        serve = teacher.serve
+        endpoint = Endpoint(
+            f"http://127.0.0.1:{VLLM_PORT}/v1",
+            teacher.model,
+            name=args.label,
+            context=serve.max_model_len,
+            max_output_tokens=serve.max_output_tokens,
+        )
+        print(
+            f"{len(rows)} rows of {task.dataset.repo}:{args.split}; self-served teacher {teacher.model}; "
+            f"harness {profile.id}",
+            flush=True,
+        )
+        if not args.no_serve:  # the pinned vLLM, checked before any GPU time is spent on starting it
+            runtime = serving.prepare(serve, args.vllm_binary, allow_mismatch=args.allow_vllm_mismatch)
+            command = vllm_command(teacher, teacher.model, "", runtime.binary)
+            print(f"starting vLLM: {shlex.join(command)}", flush=True)
+            server = subprocess.Popen(command, start_new_session=True)
+    else:
+        endpoint = teacher_endpoint(teacher, profile, args.bill_to)
+        print(
+            f"{len(rows)} rows of {task.dataset.repo}:{args.split}; teacher {teacher.routed_model}; harness "
+            f"{profile.id}; billed to {args.bill_to or 'the token owner'}",
+            flush=True,
+        )
     try:
+        if server is not None:
+            wait_for_vllm(server)
+        if teacher.serve is not None:
+            runtime = serving.confirm(runtime, serving.pin_of(teacher.serve), endpoint.base_url,
+                                      allow_mismatch=args.allow_vllm_mismatch)  # fmt: skip
+            plan.metadata.update(runtime.metadata())
         asyncio.run(
             run_episodes(
                 harness,
@@ -161,16 +208,19 @@ def main(argv: list[str] | None = None) -> None:
                     raw_repo=raw_repo,
                     collection=args.collection,
                     note=args.collection_note,
+                    served_by=runtime.id if runtime is not None else "",
                 ),
                 errors=ErrorBudget(max_rate=args.max_error_rate),
                 leaks=LeakGuard(max_rate=args.max_reasoning_leak_rate),
             )
         )
     finally:
-        finish(args, task, teacher, profile, rows, limits, writer, prefix, raw_dir, raw_repo)
+        if server is not None:
+            stop_process(server)
+        finish(args, task, teacher, profile, rows, limits, writer, prefix, raw_dir, raw_repo, runtime=runtime)
 
 
-def finish(args, task, teacher, profile, rows, limits, writer, prefix, raw_dir, raw_repo) -> None:
+def finish(args, task, teacher, profile, rows, limits, writer, prefix, raw_dir, raw_repo, runtime=None) -> None:
     """Write the summary and publish whatever finished, also when the stage failed part-way."""
     records = read_jsonl(writer.episodes) if writer.episodes.exists() else []
     _, passed, spent = progress(writer, args.label, args.rerun_cut_short)
@@ -184,6 +234,8 @@ def finish(args, task, teacher, profile, rows, limits, writer, prefix, raw_dir, 
         spent_usd=round(spent, 4),
         limits={"timeout": limits.timeout, "max_tool_calls": limits.max_tool_calls},
     )
+    if runtime is not None:  # a self-served teacher's vLLM
+        summary["vllm"] = runtime.metadata()
     summary_path = args.output_dir / "summaries" / f"{prefix}.json"
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
@@ -191,7 +243,8 @@ def finish(args, task, teacher, profile, rows, limits, writer, prefix, raw_dir, 
     if args.output_repo and writer.episodes.exists():
         upload_raw = None if args.no_raw_upload else raw_dir
         publish(args.output_dir, args.output_repo, profile.id, task.name, raw_dir=upload_raw, raw_repo=raw_repo,
-                collection=args.collection, note=args.collection_note)  # fmt: skip
+                collection=args.collection, note=args.collection_note,
+                served_by=runtime.id if runtime is not None else "")  # fmt: skip
 
 
 if __name__ == "__main__":

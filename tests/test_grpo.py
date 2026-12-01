@@ -103,4 +103,50 @@ def test_vllm_command_for_rollouts():
     command = grpo.vllm_command(args, load_profile("students", "qwen3.5-4b"))
     assert "--return-tokens-as-token-ids" in command and "processed_logprobs" in command
     assert "--weight-transfer-config" in command and "--enable-lora" in command and "--language-model-only" in command
-    assert command[:5] == ["uvx", "--python", "3.12", "--from", "vllm==0.33.0"] or command[0].endswith("uvx")
+    assert command[:5] == ["uvx", "--python", "3.12", "--from", "vllm==0.34.0"] or command[0].endswith("uvx")
+
+
+def test_lora_targets_splits_comma_separated_list_and_keeps_regex():
+    from agent_distill.config import load_profile
+
+    args = grpo.parse_args(["--task", "t", "--harness", "pi@1.6.0", "--student", "lfm3-1.7b", "--model", "m"])
+    lfm3 = load_profile("students", "lfm3-1.7b")
+    assert grpo.lora_targets(args, lfm3) == [
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+        "in_proj",
+        "out_proj",
+        "w1",
+        "w2",
+        "w3",
+    ]
+    qwen = load_profile("students", "qwen3.5-4b")
+    assert grpo.lora_targets(args, qwen) == grpo.QWEN35_LANGUAGE_LORA_REGEX
+
+
+def test_kl_penalty_k3_estimator():
+    torch = pytest.importorskip("torch")
+    ref = torch.tensor([-1.0, -2.0, -0.5])
+    assert torch.allclose(grpo.kl_penalty(ref, ref), torch.zeros_like(ref))
+    new = torch.tensor([-1.5, -1.5, -0.2])
+    kl = grpo.kl_penalty(new, ref)
+    assert torch.all(kl > 0)
+    expected = torch.exp(ref - new) - (ref - new) - 1.0
+    assert torch.allclose(kl, expected)
+
+
+def test_lfm3_mixed_grpo_run_config_builds_merge_and_simple_grpo():
+    from pathlib import Path
+
+    from agent_distill import pipeline
+    from agent_distill.config import load_run
+
+    run = pipeline.make_run(load_run(Path("examples/hf-hub-qa/run-lfm3-think-mixed-grounded-grpo.toml")))
+    merge_job = pipeline.merge_jobs(run, "REV")[0]
+    assert merge_job.flavor == "l4x1" and "transformers==5.23.0" in merge_job.command
+    grpo_job = pipeline.grpo_jobs(run, "REV")[0]
+    assert grpo_job.flavor == "a10g-largex2" and "--trainer simple" in grpo_job.command
+    assert "--beta 0.04" in grpo_job.command and "--tier-field task_tier" in grpo_job.command
+    assert "--vllm-version 0.34.0" in grpo_job.command

@@ -24,6 +24,7 @@ import random
 from pathlib import Path
 from typing import Any
 
+from agent_distill import serving
 from agent_distill.config import load_profile
 from agent_distill.credentials import record_line
 from agent_distill.hub_collection import join_collection
@@ -86,6 +87,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--collection", default="")
     parser.add_argument("--collection-note", default="")
     parser.add_argument("--dry-run", action="store_true", help="Sample and render the prompts only")
+    parser.add_argument("--vllm-version", default="",
+                        help="The pinned vLLM version ('image': the image's own; default: the student profile's pin), "
+                             "checked before loading the model")  # fmt: skip
+    parser.add_argument(serving.MISMATCH_FLAG, action="store_true",
+                        help="Run even when vLLM is not --vllm-version (warns; recorded in the manifest)")  # fmt: skip
     return parser.parse_args(argv)
 
 
@@ -100,7 +106,7 @@ def main(argv: list[str] | None = None) -> None:
     from transformers import AutoTokenizer
 
     revision = student.revision_of(model_id)
-    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision, trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision, trust_remote_code=student.trust_remote_code)
     rendered = [
         tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False, add_generation_prompt=True)
         for _, prompt in prompts
@@ -110,12 +116,15 @@ def main(argv: list[str] | None = None) -> None:
         print(rendered[0], flush=True)
         return
 
+    runtime = serving.check_imported(args.vllm_version or serving.pin_of(student.serve),
+                                     allow_mismatch=args.allow_vllm_mismatch)  # fmt: skip
     from vllm import LLM, SamplingParams
     from vllm.inputs import TokensPrompt
 
     serve = student.serve
-    # Custom model code is trusted only at the profile's pinned revision (the reviewed code, as in evaluation serving).
-    llm = LLM(model=model_id, revision=revision, tokenizer_revision=revision, trust_remote_code=bool(revision),
+    # Custom model code runs only for a profile that opts in (`trust_remote_code`, which requires a pinned revision).
+    llm = LLM(model=model_id, revision=revision, tokenizer_revision=revision,
+              trust_remote_code=student.trust_remote_code,
               max_model_len=max(len(ids) for ids in prompt_ids) + args.max_tokens + 16,
               gpu_memory_utilization=serve.gpu_memory_utilization, enforce_eager=serve.enforce_eager,
               seed=args.seed, **({"language_model_only": True} if serve.language_model_only else {}))  # fmt: skip
@@ -140,6 +149,7 @@ def main(argv: list[str] | None = None) -> None:
                 "top_p": args.top_p, "top_k": args.top_k, "seed": args.seed,
                 "finished": sum(s["finish_reason"] == "stop" for s in samples),
                 "completion_tokens": sum(len(s["completion_ids"]) for s in samples)}  # fmt: skip
+    manifest["vllm"] = runtime.metadata()
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     print(json.dumps(manifest), flush=True)
     if args.output_repo:

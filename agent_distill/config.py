@@ -27,7 +27,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args, get_type_hints
 
 BUILTIN_PROFILES = Path(__file__).resolve().parent / "profiles"
 QWEN35_TEXT_LORA_TARGETS = (
@@ -65,6 +65,7 @@ class Price:
 class Teacher:
     name: str
     model: str  # Hub id
+    revision: str = ""  # Hub commit sha for self-served checkpoints with custom code
     provider: str = ""  # Inference Providers pin ("" = automatic); also the `:provider` suffix of the model id
     opencode_model: str = ""  # OpenCode PROVIDER/MODEL (default: huggingface/<model>[:provider])
     opencode_model_entry: dict[str, Any] = field(default_factory=dict)
@@ -81,6 +82,8 @@ class Teacher:
     price: Price = field(default_factory=Price)
     notes: str = ""
     traces: TraceSettings = field(default_factory=TraceSettings)
+    # Optional vLLM serving config for a self-served open model used as teacher (otherwise HF Inference Providers).
+    serve: ServeSettings | None = None
 
     @property
     def routed_model(self) -> str:
@@ -90,12 +93,16 @@ class Teacher:
     def opencode_id(self) -> str:
         return self.opencode_model or f"huggingface/{self.routed_model}"
 
+    def revision_of(self, model: str) -> str | None:
+        """The pinned revision when `model` is this profile's base model."""
+        return (self.revision or None) if model == self.model else None
+
 
 @dataclass
 class ServeSettings:
     image: str = DEFAULT_TRAIN_IMAGE
     vllm: str = "pep723"  # "pep723": install vllm==vllm_version; "image": use the image's `vllm`
-    vllm_version: str = "0.33.0"
+    vllm_version: str = "0.34.0"  # the version the Qwen3.5 evaluations published before PR #39 were served with
     flavor: str = "h200"
     timeout: str = "4h"
     deps: list[str] = field(default_factory=list)
@@ -149,6 +156,7 @@ class SFTSettings:
 @dataclass
 class MergeSettings:
     method: str = "peft"
+    model_class: str = ""
     image: str = DEFAULT_TRAIN_IMAGE
     flavor: str = "a100-large"
     timeout: str = "2h"
@@ -186,6 +194,11 @@ class Student:
     # Hub revision of `model` (a commit sha). Set it for checkpoints with custom code (`trust_remote_code`): SFT, the
     # replay pool and evaluation serving of the base model then load exactly the reviewed code and weights.
     revision: str = ""
+    # Run the checkpoint's own Python code (`trust_remote_code`) in the SFT, replay, merge and GRPO stages. Off by
+    # default: only a profile whose model needs custom code opts in, and it must pin `revision` to the reviewed commit.
+    # The opt-in also covers checkpoints derived from the base (merged adapters carry its code files); vLLM serving
+    # takes the same flag from `[serve] vllm_extra_args`.
+    trust_remote_code: bool = False
     notes: str = ""
     requires: list[str] = field(default_factory=list)
     serve: ServeSettings = field(default_factory=ServeSettings)
@@ -194,6 +207,12 @@ class Student:
     merge: MergeSettings = field(default_factory=MergeSettings)
     probe: ProbeSettings = field(default_factory=ProbeSettings)
     grpo: GRPOSettings = field(default_factory=GRPOSettings)
+
+    def __post_init__(self) -> None:
+        if self.trust_remote_code and not self.revision:
+            raise ValueError(
+                f"student {self.name!r}: trust_remote_code needs a pinned `revision` (the reviewed commit)"
+            )
 
     def revision_of(self, model: str) -> str | None:
         """The pinned revision when `model` is this profile's base model (never for merged or other checkpoints)."""
@@ -237,16 +256,26 @@ def slugify(name: str) -> str:
     return "".join(char for char in name.lower().replace(".", "").replace("@", "-") if char.isalnum() or char == "-")
 
 
+def _dataclass_type(hint: Any) -> type | None:
+    if isinstance(hint, type) and dataclasses.is_dataclass(hint):
+        return hint
+    for arg in get_args(hint):
+        if isinstance(arg, type) and dataclasses.is_dataclass(arg):
+            return arg
+    return None
+
+
 def _build(cls: type, data: dict[str, Any], where: str) -> Any:
     fields = {f.name: f for f in dataclasses.fields(cls)}
     unknown = set(data) - set(fields)
     if unknown:
         raise ValueError(f"{where}: unknown keys {sorted(unknown)}")
+    hints = get_type_hints(cls)
     kwargs: dict[str, Any] = {}
     for key, value in data.items():
-        default = fields[key].default_factory() if fields[key].default_factory is not dataclasses.MISSING else None
-        if dataclasses.is_dataclass(default) and isinstance(value, dict):
-            kwargs[key] = _build(type(default), value, f"{where}.{key}")
+        target = _dataclass_type(hints.get(key))
+        if target is not None and isinstance(value, dict):
+            kwargs[key] = _build(target, value, f"{where}.{key}")
         else:
             kwargs[key] = value
     return cls(**kwargs)
@@ -336,11 +365,14 @@ class TracesRun:
     limit: int | None = None  # first N train rows after the task's train filter, in total over the shards (None: all)
     shards: int | None = None  # default: the teacher profile's
     attempts: int | None = None  # default: the teacher profile's
+    concurrency: int | None = None  # default: the teacher profile's
+    timeout: str = ""  # job timeout (default: the teacher profile's [serve] or [traces] timeout)
 
 
 @dataclass
 class SFTRun:
     args: list[str] = field(default_factory=list)  # appended after the student profile's [sft] args
+    flavor: str = ""  # default: the student profile's
     timeout: str = ""  # default: the student profile's
     # Cross-format recipe (stages.sft): KL replay on the `replay` dataset, CoT-proxies from the `summaries` dataset
     # (repos default to the run's own `<run>-replay` / `<run>-summaries`; `[repos]` can point to shared ones).
@@ -405,6 +437,9 @@ class RunConfig:
     grpo: GRPORun = field(default_factory=GRPORun)
     budget: Budget = field(default_factory=Budget)
     repos: dict[str, str] = field(default_factory=dict)  # override any artifact repo by suffix: {"eval": "..."}
+    # Serve even when a job's vLLM is not its profile's `[serve] vllm_version` (`distill run --allow-vllm-mismatch`):
+    # the stages warn, and record the override in the manifest and in every episode's metadata.
+    allow_vllm_mismatch: bool = False
     profiles: list[str] = field(default_factory=list)  # extra profile folders, relative to the run.toml
     base_dir: str = "."  # where the run.toml lives (relative paths resolve against it)
 

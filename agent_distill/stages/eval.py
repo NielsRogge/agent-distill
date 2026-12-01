@@ -29,7 +29,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from agent_distill.config import Student, load_profile
+from agent_distill import serving
+from agent_distill.config import Student, Teacher, load_profile
 from agent_distill.harnesses.base import Endpoint, default_cache, load_harness
 from agent_distill.reasoning import LeakGuard
 from agent_distill.records import RecordWriter, raw_root_for, read_jsonl, summarize_records
@@ -48,15 +49,24 @@ ADAPTER_NAME = "adapter"
 
 
 def vllm_command(
-    student: Student, model: str, adapter_path: str, vllm_binary: str = "vllm", *, temperature: float | None = None
+    profile: Student | Teacher,
+    model: str,
+    adapter_path: str,
+    vllm_binary: str = "vllm",
+    *,
+    temperature: float | None = None,
 ) -> list[str]:
-    serve = student.serve
+    """The serving command. `vllm_binary` is used as given (the stages pass `serving.prepare`'s pinned path, never a
+    PATH lookup)."""
+    serve = profile.serve
+    if serve is None:
+        raise ValueError(f"profile {profile.name!r} has no [serve] configuration")
     command = [
-        shutil.which(vllm_binary) or vllm_binary, "serve", model, "--host", "127.0.0.1", "--port", str(VLLM_PORT),
+        vllm_binary, "serve", model, "--host", "127.0.0.1", "--port", str(VLLM_PORT),
         "--max-model-len", str(serve.max_model_len), "--gpu-memory-utilization", str(serve.gpu_memory_utilization),
         "--enable-auto-tool-choice", "--tool-call-parser", serve.tool_call_parser,
     ]  # fmt: skip
-    if revision := student.revision_of(model):  # the base model at its pinned revision (adapters ride on it)
+    if revision := profile.revision_of(model):  # the base model at its pinned revision (adapters ride on it)
         command += ["--revision", revision, "--tokenizer-revision", revision]
     if serve.enforce_eager:
         command.append("--enforce-eager")
@@ -65,7 +75,7 @@ def vllm_command(
     if serve.reasoning_parser:
         command += ["--reasoning-parser", serve.reasoning_parser]
     if adapter_path:
-        command += ["--enable-lora", "--max-lora-rank", str(student.lora.rank),
+        command += ["--enable-lora", "--max-lora-rank", str(profile.lora.rank),
                     "--lora-modules", f"{ADAPTER_NAME}={adapter_path}"]  # fmt: skip
     if temperature is not None:  # the probe samples like the GRPO rollouts; harnesses send no temperature of their own
         command += ["--override-generation-config", json.dumps({"temperature": temperature, "top_p": 1.0, "top_k": -1})]
@@ -153,10 +163,13 @@ def select_rows(
     seeded sample, a shard, and `start`/`limit` (or explicit row ids)."""
     import random
 
-    from datasets import load_dataset
-
     spec = task.dataset
-    rows = [dict(row) for row in load_dataset(spec.repo, split=split, revision=spec.revision)]
+    if spec.loader is not None:
+        rows = [dict(row) for row in spec.loader(split)]
+    else:
+        from datasets import load_dataset
+
+        rows = [dict(row) for row in load_dataset(spec.repo, split=split, revision=spec.revision)]
     keep = spec.train_filter if purpose == "train" and spec.train_filter is not None else spec.filter
     if keep is not None:
         rows = [row for row in rows if keep(row)]
@@ -193,7 +206,13 @@ def difficulty(records: list[dict[str, Any]], attempts: int) -> dict[str, Any]:
 # --------------------------------------------------------------------------------------------------
 
 
-def dataset_card(repo: str, harness_id: str, task: str) -> str:
+def dataset_card(repo: str, harness_id: str, task: str, served_by: str = "") -> str:
+    serving = (
+        f"Models served by `{served_by}` (the job that created this dataset; every episode records its own "
+        "`metadata.vllm_version` and `vllm_pin`).\n\n"
+        if served_by
+        else ""
+    )
     return (
         "---\n"
         f"tags: [agent-traces, agent-distill, {harness_id.split('@')[0]}, {harness_id.replace('@', '-')}]\n"
@@ -203,6 +222,7 @@ def dataset_card(repo: str, harness_id: str, task: str) -> str:
         "---\n\n"
         f"# {repo.split('/')[-1]}\n\n"
         f"Episodes of the agent-distill task `{task}` in `{harness_id}`.\n\n"
+        f"{serving}"
         "- `sessions/`: one Pi-format session per episode, opened by the Hub's "
         "[agent-traces viewer](https://huggingface.co/docs/hub/en/agent-traces) (default config).\n"
         "- `episodes/`: one record per episode (answer, rubric scores, reward, tool events, messages).\n"
@@ -267,6 +287,7 @@ def publish(
     raw_repo: str = "",
     collection: str = "",
     note: str = "",
+    served_by: str = "",
 ) -> None:
     """Upload the episodes, sessions and summaries to the private `repo` (public only after `distill publish`), then
     the raw logs to the always-private `raw_repo` (without `raw_dir`, raw logs stay local). A newly created `repo` is
@@ -283,7 +304,7 @@ def publish(
                                 exists_ok=True)  # fmt: skip
     files = set(api.list_repo_files(repo, repo_type="dataset"))
     if "README.md" not in files:
-        (output_dir / "README.md").write_text(dataset_card(repo, harness_id, task))
+        (output_dir / "README.md").write_text(dataset_card(repo, harness_id, task, served_by))
     api.upload_folder(folder_path=str(output_dir), repo_id=repo, repo_type="dataset", ignore_patterns=["raw/**"],
                       commit_message=f"agent-distill evaluation ({harness_id})")  # fmt: skip
     print(f"published {output_dir} to {repo} (private)", flush=True)
@@ -305,13 +326,15 @@ def checkpoint(
     raw_repo: str = "",
     collection: str = "",
     note: str = "",
+    served_by: str = "",
 ) -> Checkpoint | None:
     """Periodic uploads of the records to `repo` and of the raw logs to the private `raw_repo`."""
     if not repo or minutes <= 0:
         return None
 
     def upload(folder: Path, raw_folder: Path | None) -> None:
-        publish(folder, repo, harness_id, task, raw_dir=raw_folder, raw_repo=raw_repo, collection=collection, note=note)
+        publish(folder, repo, harness_id, task, raw_dir=raw_folder, raw_repo=raw_repo, collection=collection, note=note,
+                served_by=served_by)  # fmt: skip
 
     return Checkpoint(output_dir, upload, minutes * 60, raw_dir=raw_dir)
 
@@ -371,7 +394,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--cache", type=Path, default=None, help="Binary cache (default: the per-user cache)")
     parser.add_argument("--workdir-guard", action=argparse.BooleanOptionalAction, default=True,
                         help="OpenCode: fail a bash call naming a missing workdir instead of hanging")  # fmt: skip
-    parser.add_argument("--vllm-binary", default="vllm")
+    parser.add_argument("--vllm-binary", default="",
+                        help="Path of the vLLM to serve with (default: the one installed next to this Python, the "
+                             "profile's pin; `vllm = \"image\"` profiles pass the image's)")  # fmt: skip
+    parser.add_argument(serving.MISMATCH_FLAG, action="store_true",
+                        help="Serve even when vLLM is not the profile's pinned version (warns; recorded)")  # fmt: skip
     parser.add_argument("--no-serve", action="store_true", help="Use an already running vLLM on port 8000")
     return parser.parse_args(argv)
 
@@ -428,13 +455,16 @@ def main(argv: list[str] | None = None) -> None:
     judge_name = task.judge if args.judge is None else args.judge
     judge = make_judge_runner(judge_name, cache_dir=args.output_dir, bill_to=args.bill_to, profiles=args.profiles)
     server = None
-    if not args.no_serve:
-        command = vllm_command(student, args.model, adapter_path, args.vllm_binary, temperature=args.temperature)
+    runtime = None
+    if not args.no_serve:  # the pinned vLLM, checked before any GPU time is spent on starting it
+        runtime = serving.prepare(serve, args.vllm_binary, allow_mismatch=args.allow_vllm_mismatch)
+        command = vllm_command(student, args.model, adapter_path, runtime.binary, temperature=args.temperature)
         print(f"starting vLLM: {shlex.join(command)}", flush=True)
         server = subprocess.Popen(command, start_new_session=True)
     try:
         if server is not None:
             wait_for_vllm(server)
+        runtime = serving.confirm(runtime, serving.pin_of(serve), base_url, allow_mismatch=args.allow_vllm_mismatch)
         errors = ErrorBudget(max_rate=args.max_error_rate)
         leaks = LeakGuard(max_rate=args.max_reasoning_leak_rate)
         for label, endpoint in targets:
@@ -443,7 +473,7 @@ def main(argv: list[str] | None = None) -> None:
                 resume_from_hub(args.output_repo, args.output_dir, prefix, raw_repo=raw_repo, raw_dir=raw_dir)
             writer = RecordWriter(args.output_dir, prefix, raw_dir)
             extra = {"split": args.split, "served_model": args.model if label == args.label else args.adapter}
-            plan = Plan(label=label, attempts=args.attempts, extra=extra, judge=judge)
+            plan = Plan(label=label, attempts=args.attempts, extra=extra, judge=judge, metadata=runtime.metadata())
             asyncio.run(
                 run_episodes(
                     harness,
@@ -465,6 +495,7 @@ def main(argv: list[str] | None = None) -> None:
                         raw_repo=raw_repo,
                         collection=args.collection,
                         note=args.collection_note,
+                        served_by=runtime.id,
                     ),
                     errors=errors,
                     leaks=leaks,
@@ -472,6 +503,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             summary = summarize_records(read_jsonl(writer.episodes))
             summary.update(harness=profile.id, model=args.model, adapter=args.adapter, split=args.split,
+                           vllm=runtime.metadata(),
                            limits={"timeout": limits.timeout, "max_tool_calls": limits.max_tool_calls})  # fmt: skip
             summary_path = args.output_dir / "summaries" / f"{prefix}.json"
             summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -488,7 +520,8 @@ def main(argv: list[str] | None = None) -> None:
         # Publish whatever finished, also when a label failed part-way (the error still ends the job).
         if args.output_repo and any((args.output_dir / "episodes").rglob("*.jsonl")):
             publish(args.output_dir, args.output_repo, profile.id, task.name, raw_dir=upload_raw, raw_repo=raw_repo,
-                    collection=args.collection, note=args.collection_note)  # fmt: skip
+                    collection=args.collection, note=args.collection_note,
+                    served_by=runtime.id if runtime is not None else "")  # fmt: skip
 
 
 if __name__ == "__main__":
