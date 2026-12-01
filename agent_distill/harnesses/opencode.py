@@ -200,10 +200,10 @@ def key_proxies(endpoints: list[Endpoint]) -> Iterator[list[Endpoint]]:
             upstream = endpoint.base_url or (HF_ROUTER if endpoint.native_id.startswith("huggingface/") else "")
             if not upstream:
                 raise ValueError(f"{endpoint.model}: no base URL to proxy to")
-            proxy = KeyProxy(upstream, endpoint.key_env, endpoint.headers).start()
+            proxy = KeyProxy(upstream, endpoint.key_env, endpoint.headers, body_defaults=endpoint.body_defaults).start()
             proxies.append(proxy)
             PROXIES[proxy.url] = proxy
-            routed.append(replace(endpoint, base_url=proxy.url, key_env=None, headers={},
+            routed.append(replace(endpoint, base_url=proxy.url, key_env=None, headers={}, body_defaults={},
                                   session_key=proxy.new_key()))  # fmt: skip
         yield routed
     finally:

@@ -1,0 +1,33 @@
+# Qwen3.5-35B-A3B (Parasail) through HF Inference Providers, thinking on with the model card's sampling (teacher profile
+# `qwen3.5-35b-a3b`): a candidate on-policy distillation teacher for the Qwen3.5-4B student (same tokenizer). Evaluated as an
+# API teacher in Pi, like GLM-5.3 (variant `teacher`), billed to `huggingface`. Records carry the provider-pinned
+# model id. Results: README ("Larger Qwen3.5 teachers").
+# Open-ended benchmark: the 51 judged questions (`judged.py`), run-inkling-judged.toml's settings (600 s, 20 tool
+# calls, 4 concurrent, the gemini-4-hydrogen judge billed to `huggingface`).
+#
+#   distill run examples/hf-hub-qa/run-qwen35-35b-a3b-judged.toml --dry-run
+task = "judged.py"
+teacher = "qwen3.5-35b-a3b"
+student = "qwen3.5-4b-think"  # names the run; not evaluated (teacher only)
+harness = "pi@1.6.0"
+name = "qwen35-35b-a3b-hf-hub-qa-judged-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["seed"]
+limit = 51
+concurrency = 4
+timeout = 600
+max_tool_calls = 20
+variants = ["teacher"]
+
+[budget]
+traces_usd = 3  # teacher API spend cap
+judge_usd = 2
+gpu_usd = 0

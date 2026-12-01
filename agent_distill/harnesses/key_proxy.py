@@ -3,8 +3,10 @@
 The harness process never receives a real credential. A teacher endpoint is reached through a `KeyProxy` that runs
 in the stage process on 127.0.0.1: the harness gets the proxy's URL and a random session key, and the proxy forwards
 each request to the real endpoint with the real key (read from the stage process's environment, never written
-anywhere) and the endpoint's extra headers (e.g. `X-HF-Bill-To`). Responses, including server-sent event streams,
-are passed through chunk by chunk. Session keys can be minted per episode and revoked when the episode ends.
+anywhere) and the endpoint's extra headers (e.g. `X-HF-Bill-To`), plus `body_defaults`: fields added to every JSON
+request body that does not set them (e.g. a teacher's recommended sampling, which the harness cannot send).
+Responses, including server-sent event streams, are passed through chunk by chunk. Session keys can be minted per
+episode and revoked when the episode ends.
 
     with KeyProxy("https://router.huggingface.co/v1", "HF_TOKEN", {"X-HF-Bill-To": "my-org"}) as proxy:
         key = proxy.new_key()
@@ -14,6 +16,7 @@ are passed through chunk by chunk. Session keys can be minted per episode and re
 from __future__ import annotations
 
 import hmac
+import json
 import os
 import secrets
 import threading
@@ -43,12 +46,14 @@ class KeyProxy:
         *,
         timeout: float = 600,
         transport: httpx.BaseTransport | None = None,
+        body_defaults: Mapping[str, Any] | None = None,
     ) -> None:
         if not os.environ.get(key_env):
             raise RuntimeError(f"${key_env} is not set in the stage process")
         self.upstream = upstream.rstrip("/")
         self.key_env = key_env
         self.headers = dict(headers or {})
+        self.body_defaults = dict(body_defaults or {})
         self._keys: set[str] = set()
         self._lock = threading.Lock()
         self._client = httpx.Client(timeout=httpx.Timeout(timeout, connect=30), transport=transport)
@@ -95,12 +100,25 @@ class KeyProxy:
     def __exit__(self, *exc: Any) -> None:
         self.stop()
 
+    def with_defaults(self, body: bytes) -> bytes:
+        """`body` with every missing `body_defaults` field added, when it is a JSON object (else unchanged)."""
+        if not self.body_defaults or not body:
+            return body
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return body
+        if not isinstance(payload, dict) or all(key in payload for key in self.body_defaults):
+            return body
+        return json.dumps({**self.body_defaults, **payload}).encode()
+
     def forward(self, method: str, path: str, headers: Mapping[str, str], body: bytes) -> httpx.Response:
         """Send the request upstream with the real key; the caller streams and closes the response."""
         outgoing = {name: value for name, value in headers.items() if name.lower() not in DROPPED}
         outgoing.update(self.headers)
         outgoing["Authorization"] = f"Bearer {os.environ[self.key_env]}"
         outgoing["Accept-Encoding"] = "identity"
+        body = self.with_defaults(body)
         request = self._client.build_request(method, self.upstream + path, headers=outgoing, content=body)
         return self._client.send(request, stream=True)
 
