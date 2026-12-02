@@ -128,6 +128,9 @@ class GeminiJudge:
     timeout: float = 180
     retries: int = 4
     usage: Usage = field(default_factory=Usage)
+    # Extra `generationConfig` fields (e.g. `{"seed": 0}`); empty by default. A judge profile does not set them, so
+    # adopting one is a rubric change (rescore the published judged evals first).
+    generation_config: dict[str, Any] = field(default_factory=dict)
 
     async def complete(self, prompt: str, images: list[bytes]) -> str:
         self.usage.check()
@@ -135,7 +138,8 @@ class GeminiJudge:
         parts += [{"inline_data": {"mime_type": "image/png", "data": base64.b64encode(image).decode()}}
                   for image in images]  # fmt: skip
         body = {"contents": [{"role": "user", "parts": parts}],
-                "generationConfig": {"maxOutputTokens": self.max_tokens, "temperature": self.temperature}}  # fmt: skip
+                "generationConfig": {"maxOutputTokens": self.max_tokens, "temperature": self.temperature,
+                                     **self.generation_config}}  # fmt: skip
         reply = await _post(f"{self.base_url}/models/{self.model}:generateContent",
                             headers={"x-goog-api-key": _key(self.key_env)}, body=body, timeout=self.timeout,
                             retries=self.retries)  # fmt: skip

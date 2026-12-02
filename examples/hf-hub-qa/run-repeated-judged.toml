@@ -1,0 +1,47 @@
+# Repeated same-day evaluation of three Qwen3.5-4B students on the open-ended judged questions: the 51 `seed` questions
+# plus the 153 held-out `test` questions (test_questions.py), 2 episodes per question (`[eval] attempts`), so each model
+# gets a mean per-question pass rate with a bootstrap interval and the models are compared with paired tests
+# (analyze_repeated.py). Otherwise the settings of `run-think-mixed-grounded-397b-judged.toml` (600 s, 20 tool calls,
+# the Gemini judge, `pi@1.6.0`, vLLM 0.34.0); 8 concurrent episodes instead of 4, and one A100 instead of an H200
+# (the 4B student does not need the larger GPU; all three models run on the same flavor and day).
+#
+# - f2: the grounded mixed recipe (a) student (#33).
+# - mixed-397b: F2's recipe with Qwen3.5-397B-A17B open-ended traces (#42).
+# - recipe-a: recipe (a) on the 600 factual GLM-5.3 traces only. It runs one attempt per question (budget):
+#     distill run examples/hf-hub-qa/run-repeated-judged.toml --eval-model recipe-a --set eval.attempts=1
+#
+#   distill run examples/hf-hub-qa/run-repeated-judged.toml --dry-run
+task = "judged.py"
+teacher = "glm-5.3"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-hf-hub-qa-judged-repeated-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["seed", "test"]
+limit = 153  # every row of both splits (seed has 51)
+attempts = 2
+concurrency = 8
+timeout = 600
+max_tool_calls = 20
+flavor = "a100-large"
+job_timeout = "150m"
+
+[eval.models]
+f2 = "Qwen/Qwen3.5-4B+agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora"
+mixed-397b = "Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-v2-pi-160-lora"
+recipe-a = "Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-think-cfx-a-hf-hub-qa-v2-glm-53-pi-160-lora"
+
+[budget]
+traces_usd = 0
+# A cap, split evenly over the 6 jobs: each test job judges up to 306 episodes (~$5.20 at the ~$0.017 per call measured
+# on 2026-12-02), so the per-job cap must cover that; expected judge spend ~$17 for ~1,000 episodes.
+judge_usd = 36
+gpu_usd = 38  # worst-case check: 6 jobs x 150 min on one A100 ($2.50/h); expected ~$14

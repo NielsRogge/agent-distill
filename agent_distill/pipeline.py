@@ -365,12 +365,18 @@ def served_job(
             f"echo {stage.upper()}_DONE",
         ]
     )
+    if stage == "probe":
+        flavor = student.probe.flavor or serve.flavor
+        timeout = run.config.probe.timeout or student.probe.timeout
+    else:
+        flavor = run.config.eval.flavor or serve.flavor
+        timeout = run.config.eval.job_timeout or serve.timeout
     return jobs.Job(
         stage,
         name[:90],
         serve.image,
-        student.probe.flavor or serve.flavor if stage == "probe" else serve.flavor,
-        (run.config.probe.timeout or student.probe.timeout) if stage == "probe" else serve.timeout,
+        flavor,
+        timeout,
         command,
         expected_minutes=expected_minutes,
         secret_envs=judge_secrets(run),
@@ -399,11 +405,14 @@ def eval_jobs(run: Run, rev: str) -> list[jobs.Job]:
                 "--output-repo",
                 jobs.q(run.repo("eval")),
             ]
+            if settings.attempts > 1:
+                args += ["--attempts", str(settings.attempts)]
             if settings.answer_retry:
                 args.append("--answer-retry")
             if not settings.workdir_guard:
                 args.append("--no-workdir-guard")
-            minutes = VLLM_STARTUP_MINUTES + settings.limit * EVAL_MINUTES_PER_EPISODE / max(1, settings.concurrency)
+            episodes = settings.limit * max(1, settings.attempts)
+            minutes = VLLM_STARTUP_MINUTES + episodes * EVAL_MINUTES_PER_EPISODE / max(1, settings.concurrency)
             name = f"{run.name}-eval-{slugify(label)}-{slugify(split)}"
             built.append(served_job(run, rev, "eval", name, model, adapter, label, args, minutes))
     if "teacher" in settings.variants and not settings.models:
@@ -454,7 +463,7 @@ def teacher_job(
 
 
 def teacher_eval_job(run: Run, rev: str, split: str) -> jobs.Job:
-    """The teacher's baseline under the students' evaluation settings (one attempt, same limits and rows)."""
+    """The teacher's baseline under the students' evaluation settings (same attempts, limits and rows)."""
     settings = run.config.eval
     teacher = teacher_profile(run)
     args = [
@@ -465,7 +474,7 @@ def teacher_eval_job(run: Run, rev: str, split: str) -> jobs.Job:
         "--limit",
         str(settings.limit),
         "--attempts",
-        "1",
+        str(max(1, settings.attempts)),
         "--no-stop-when-passed",
         "--concurrency",
         str(teacher.traces.baseline_concurrency),
@@ -483,7 +492,8 @@ def teacher_eval_job(run: Run, rev: str, split: str) -> jobs.Job:
     if run.config.budget.traces_usd:
         args += ["--budget-usd", str(run.config.budget.traces_usd)]
     startup = VLLM_STARTUP_MINUTES if teacher.serve is not None else 0
-    minutes = startup + settings.limit * TRACE_MINUTES_PER_EPISODE / max(1, teacher.traces.baseline_concurrency)
+    episodes = settings.limit * max(1, settings.attempts)
+    minutes = startup + episodes * TRACE_MINUTES_PER_EPISODE / max(1, teacher.traces.baseline_concurrency)
     return teacher_job(run, rev, "eval", f"{run.name}-eval-teacher-{slugify(split)}", args, minutes)
 
 

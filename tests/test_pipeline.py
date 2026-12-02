@@ -94,6 +94,27 @@ def test_eval_jobs_dry_run():
     assert "HF_TOKEN" not in command  # the token is a job secret, never in the command
 
 
+def test_eval_attempts_repeat_every_row():
+    # `[eval] attempts`: K independent episodes per row for students and the teacher baseline, with the
+    # time estimate scaled by K (the budget guard prices it).
+    single = pipeline.eval_jobs(make_run(), "R")
+    repeated = pipeline.eval_jobs(make_run(**{"eval.attempts": 3}), "R")
+    assert all("--attempts" not in job.command for job in single)
+    assert all("--attempts 3" in job.command for job in repeated)
+    for one, three in zip(single, repeated, strict=True):
+        startup = pipeline.VLLM_STARTUP_MINUTES
+        assert three.expected_minutes - startup == pytest.approx(3 * (one.expected_minutes - startup))
+    run = make_run(**{"eval.attempts": 2})
+    assert "--attempts 2 --no-stop-when-passed" in pipeline.teacher_eval_job(run, "R", "test").command
+
+
+def test_eval_flavor_and_job_timeout_override_the_profile():
+    default = pipeline.eval_jobs(make_run(), "R")
+    assert {job.flavor for job in default} == {"h200"}
+    built = pipeline.eval_jobs(make_run(**{"eval.flavor": "a100-large", "eval.job_timeout": "6h"}), "R")
+    assert {(job.flavor, job.timeout) for job in built} == {("a100-large", "6h")}
+
+
 def test_adapter_spec_and_default_name():
     run = make_run(**{"eval.models": {"sft": "Qwen/Qwen3.5-9B+org/lora"}, "name": ""})
     assert run.name == slugify("qwen3.5-9b-paper-urls-kimi-k3.1-pro-opencode@1.2.4")
