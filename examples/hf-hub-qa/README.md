@@ -27,6 +27,7 @@ Full-CoT SFT on the remaining splits: **369/377 (97.9%)** on full `test` (`98.9%
 - **Full-CoT SFT (`run-think-fullcot.toml`) and its generalization trade-off:** trained on 1,025 traces (all 1,162 train rows filtered to `hf_errors=0` and `tool_calls<=12`) with full reasoning supervision (`keep_reasoning=true`, 3 epochs, cosine `lr=1e-4`, LoRA `r=32`, no KL replay).
   - Scores 148/150 on `test[:150]` (3 ahead / 0 behind recipe (a), `p = 0.25`, not significant; both get 148/150 on `fact_correct`, with the 3 differences being grounding misses on recipe (a)). Because it changes data volume, zero-error curation, target format, and schedule at once, the difference cannot be attributed to full-CoT targets alone.
   - On the 51 open-ended judged questions (`run-think-fullcot-judged.toml`), it drops to **26/51 (51.0%)** vs. GLM-5.3's **43/51 (84.3%)**: 3 epochs on terse factoid lookups without KL replay over-specializes the 4B model, causing 11/25 failures to hit the 20-call limit on broad prompts and 13/25 to miss the quality bar. Recipe (a), with KL replay, scores **33/51 (64.7%)** there (12 ahead / 5 behind full-CoT, `p = 0.14`): the direction #21 predicted, but not significant at 51 questions, and the thinking base has not been run on them.
+- **Open-ended comparisons need more than the 51 seed questions:** at 51 questions and one episode only differences of about 10 questions are detectable, and F2 alone scored 30-36 there on three days, mostly from agent sampling. On seed + 153 held-out `test` questions with 2 episodes each, F2 with Qwen3.5-397B-A17B open-ended traces beats F2 by 12 points (0.755 vs 0.632, p < 0.001), and F2 beats recipe (a) by 11 (see [Reliable open-ended evaluation](#reliable-open-ended-evaluation-judge-noise-a-held-out-test-split-and-repeated-episodes-run-repeated-judgedtoml)).
 - **Why non-thinking base struggles with a shell:** with thinking off, base Qwen3.5-4B ignores the `hf-cli` skill (2% of episodes), writes `curl`/Python scrapers (130/150 episodes), and runs out of calls (40/150). Action-only SFT lifts it by +30.7 points (62 fixed / 16 broken, `p = 1.5e-7`) to match the MCP SFT student (78.0% vs. 80.0%), though recursive file counts (`gguf_count` 6/15, `safetensors_count` 5/15) remain hard without thinking or GRPO.
 
 ### Per-template breakdown (`test[:150]`)
@@ -594,6 +595,116 @@ Artifacts (public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/age
 [LoRA adapter](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-v2-pi-160-lora),
 [CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-v2-pi-160-eval),
 [open-ended eval, with the same-day F2](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-judged-pi-160-eval). <!-- pragma: allowlist secret -->
+
+### Reliable open-ended evaluation: judge noise, a held-out test split and repeated episodes (`run-repeated-judged.toml`)
+
+The 51 open-ended questions could not separate the candidate students: F2 alone scored 36, 32 and 30 on three days.
+This section measures where that noise comes from, adds 153 held-out questions and compares three students with two
+episodes per question on the same day.
+
+**1. Noise sources** (`judge_noise.py`; existing records only, no new episodes).
+- **Judge:** each decidable episode (one that passes every other rubric and has an answer) was re-judged 3 times
+  with Gemini 4 Hydrogen at temperature 0 and no seed.
+  - F2 (2026-12-02): stored 30, re-judged 29 / 29 / 28; 2/51 questions flip, pairwise disagreement 2.6%.
+  - 397B-trace student (#42): stored 38, re-judged 39 / 39 / 39; 4/51 flip against the stored verdict, 2 among the
+    re-judgements only (2.6%).
+  - Only 10/35 and 8/44 judge replies were identical across repeats.
+- **Determinism (proposal, not applied):** with a fixed `seed` in the Gemini generation config, 12/12 replies and
+  scores were identical over 3 calls, against 1/12 replies and 7/12 scores unseeded. `GeminiJudge` now takes
+  `generation_config` (empty by default, so nothing changes). Turning a seed on in the judge profile is a rubric
+  change, so it should land with a `distill rescore` of the published judged evaluations and their before/after
+  numbers.
+- **Agent sampling vs Hub drift:** across F2's three days (36, 32, 30), 24/51 questions changed verdict, and any two
+  days disagree on 16/51. Reference failures were 1, 1 and 0, so drift of the live Hub answers is negligible. The
+  changes are call-limit hits, grounded-gate failures and different answers; only 1 of them was judge-flaky. **Most
+  of the noise is the agent's own sampling, which only more questions and more episodes reduce.**
+
+**2. Held-out `test` split** (`test_questions.py`): 153 new questions in the generator style of the 51 `seed`
+questions, pushed as a new split of
+[hf-hub-questions](https://huggingface.co/datasets/agent-distillation-hf/hf-hub-questions) (`seed` unchanged).
+- Mix: discovery 24, trending 21, model-details 21, datasets 21, papers 21, libraries 18, spaces 15, orgs 12 (seed
+  proportions).
+- 57 questions carry a live `hf` CLI reference; all 57 answer live (`huggingface_hub` 2.4.0), and every named repo
+  and paper exists.
+- Disjointness is checked against the 51 seed and the 240 training questions: no shared question id, reference or
+  repo / arXiv id, and token Jaccard `< 0.72` to every other question.
+
+**3. Repeated episodes and paired statistics.**
+- `[eval] attempts = K` runs every question K times and keeps every record (`attempt` 1..K).
+- `agent_distill.stats` scores a model by its mean per-question pass rate. It gives a bootstrap CI over questions and
+  compares two models on the same questions: a paired bootstrap of the difference, a sign-flip permutation test, a
+  sign test, and the minimum detectable difference at 80% power.
+- `analyze_repeated.py` reports all of this per split and overall, and for attempt 1 alone.
+- `[eval] flavor` / `job_timeout` override the student profile's GPU, so all three models ran on one A100.
+
+**4. Same-day results** (2026-12-02, `pi@1.6.0`, vLLM 0.34.0, Gemini judge, 600 s, 20 calls; seed 51 + test 153).
+F2 and the 397B-trace student ran 2 episodes per question; recipe (a) ran 1, for budget. F2's test job hit its 150-min
+limit with 146 of 153 second attempts done, so 7 questions have one F2 episode. Mean per-question pass rate (expected
+passes), 95% bootstrap CI:
+
+| Model | Seed (51) | Test (153) | All (204) | Calls mean (med) | Call-limit fails |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **4B mixed grounded, 397B open-ended traces (#42)** | **0.775 (39.5)** [0.68, 0.86] | **0.748 (114.5)** [0.69, 0.80] | **0.755 (154)** [0.71, 0.80] | **6.5 (4)** | **28 / 408** |
+| F2 (#33) | 0.696 (35.5) [0.59, 0.80] | 0.611 (93.5) [0.55, 0.68] | 0.632 (129) [0.57, 0.69] | 10.1 (7) | 66 / 401 |
+| Recipe (a) (1 episode) | 0.529 (27) [0.39, 0.67] | 0.523 (80) [0.44, 0.60] | 0.525 (107) [0.46, 0.59] | 11.0 (9) | 42 / 204 |
+
+Paired comparisons (difference in questions, 95% CI of the per-question difference, questions won / lost, `p` from
+the sign-flip permutation test):
+
+| Comparison | Seed (51) | Test (153) | All (204) |
+| --- | --- | --- | --- |
+| 397B student vs F2 | +4.0 [-0.04, +0.20], 15 / 8, p = 0.26 | **+21.0 [+0.07, +0.20], 52 / 23, p < 0.001** | **+25.0 [+0.06, +0.18], 67 / 31, p < 0.001** |
+| F2 vs recipe (a) | +8.5 [+0.03, +0.30], 16 / 6, p = 0.028 | +13.5 [+0.01, +0.16], 42 / 24, p = 0.031 | +22.0 [+0.04, +0.18], 58 / 30, p = 0.003 |
+| 397B student vs recipe (a) | +12.5, 20 / 7, p = 0.003 | +34.5, 63 / 19, p < 0.001 | +47.0, 83 / 26, p < 0.001 |
+
+With attempt 1 only, the 397B student vs F2 gives +4 on seed (9 / 5, p = 0.42) and +21 on test (37 / 16, p = 0.005).
+
+By category (all 204, mean pass rate; 397B student / F2 / recipe (a)): discovery 0.52 / 0.23 / 0.12, orgs
+0.88 / 0.53 / 0.75, libraries 0.73 / 0.52 / 0.33, datasets 0.68 / 0.61 / 0.50, spaces 0.75 / 0.68 / 0.45, papers
+0.82 / 0.77 / 0.71, model-details 0.93 / 0.91 / 0.79, trending 0.82 / 0.82 / 0.64.
+
+Minimum detectable difference (paired, two-sided 5%, 80% power, from the observed spread of per-question
+differences, 397B student vs F2):
+
+| Setup | Questions | Detectable difference |
+| --- | ---: | ---: |
+| Seed, 1 episode | 51 | 0.20 (about 10 questions) |
+| Seed, 2 episodes | 51 | 0.17 (8.5) |
+| Seed + test, 1 episode | 204 | 0.11 (22) |
+| Seed + test, 2 episodes | 204 | 0.08 (17) |
+
+**Reading.**
+- **The gain holds, with a smaller size:** the 397B-trace student beats F2 on the held-out questions by 21 of 153
+  (p < 0.001), and is ahead on seed by 4 (not significant). The earlier 38 vs 30 (+8) on seed was a lucky draw for the
+  student and an unlucky one for F2: with 2 episodes the seed gap is +4.
+- **The gain comes from fewer calls:** F2 hits its 20-call limit in 16% of episodes against 7%, and the gap is largest in
+  discovery (0.52 vs 0.23) and orgs (0.88 vs 0.53).
+- **F2 also beats recipe (a)** (+22 / 204, p = 0.003), so open-ended traces help on held-out questions too.
+- **Seed alone is too small:** at 51 questions only differences of about 10 questions (20 points) are detectable,
+  more than any recipe change so far. Use seed + test with 2 episodes for open-ended comparisons: it detects about 8
+  points.
+- **Agent noise is large:** 25-29% of questions get different verdicts from the two episodes of the same model.
+
+Spend: about $39.6 of the $40 cap.
+- Step 1: judge re-scoring $4.8 (over its $3 target: the first run hit its cap, and failed judgements were redone).
+- Smoke: $0.7.
+- Repeated evaluation: 466 A100-minutes ($19.4; F2's test job ran its full 150 min) and about 864 judge calls ($14.7).
+
+Dataset (public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08)):
+[repeated open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-hf-hub-qa-judged-repeated-pi-160-eval). <!-- pragma: allowlist secret -->
+
+```bash
+# one job per model and split; the [eval.models] specs, recipe (a) with one episode per question
+distill run examples/hf-hub-qa/run-repeated-judged.toml \
+    --eval-model f2=Qwen/Qwen3.5-4B+agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora \
+    --eval-model mixed-397b=Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-v2-pi-160-lora
+distill run examples/hf-hub-qa/run-repeated-judged.toml --set eval.attempts=1 \
+    --eval-model recipe-a=Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-think-cfx-a-hf-hub-qa-v2-glm-53-pi-160-lora
+uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py \
+    --dataset agent-distillation-hf/qwen35-4b-think-hf-hub-qa-judged-repeated-pi-160-eval \
+    --labels f2 mixed-397b recipe-a --splits seed test
+uv run --extra hub python examples/hf-hub-qa/judge_noise.py --help   # judge re-scoring
+```
 
 ## Running it
 

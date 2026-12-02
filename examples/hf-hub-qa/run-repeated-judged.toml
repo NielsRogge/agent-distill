@@ -8,7 +8,8 @@
 # - f2: the grounded mixed recipe (a) student (#33).
 # - mixed-397b: F2's recipe with Qwen3.5-397B-A17B open-ended traces (#42).
 # - recipe-a: recipe (a) on the 600 factual GLM-5.3 traces only. It runs one attempt per question (budget):
-#     distill run examples/hf-hub-qa/run-repeated-judged.toml --eval-model recipe-a --set eval.attempts=1
+#     distill run examples/hf-hub-qa/run-repeated-judged.toml --set eval.attempts=1 \
+#         --eval-model recipe-a=Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-think-cfx-a-hf-hub-qa-v2-glm-53-pi-160-lora
 #
 #   distill run examples/hf-hub-qa/run-repeated-judged.toml --dry-run
 task = "judged.py"
