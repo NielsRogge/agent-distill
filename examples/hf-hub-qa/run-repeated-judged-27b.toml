@@ -1,0 +1,38 @@
+# Open-ended evaluation of `run-think-mixed-grounded-27b.toml`'s adapter (F2's recipe with Qwen3.5-27B open-ended
+# traces) on the reliable setup of `run-repeated-judged.toml` (#43): the 51 `seed` plus the 153 held-out `test`
+# questions, 2 episodes per question, 600 s, 20 tool calls, the Gemini judge, `pi@1.6.0`, vLLM 0.34.0, one A100. The
+# comparison models (F2, the 397B-trace student) are `run-repeated-judged.toml`'s 2026-12-02 records; compare with
+#   uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py --local <folder with both datasets' episodes/> \
+#       --labels mixed-27b mixed-397b f2 --splits seed test
+#
+#   distill run examples/hf-hub-qa/run-repeated-judged-27b.toml --dry-run
+task = "judged.py"
+teacher = "glm-5.3"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-judged-repeated-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["seed", "test"]
+limit = 153  # every row of both splits (seed has 51)
+attempts = 2
+concurrency = 8
+timeout = 600
+max_tool_calls = 20
+flavor = "a100-large"
+job_timeout = "180m"  # F2 hit 150 min on test (2026-12-02)
+
+[eval.models]
+mixed-27b = "Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-lora"
+
+[budget]
+traces_usd = 0
+judge_usd = 12  # a cap split over the 2 jobs; expected ~$6 (~350 judged episodes at ~$0.017)
+gpu_usd = 15    # worst-case check: 2 jobs x 180 min on one A100 ($2.50/h); expected ~$6
