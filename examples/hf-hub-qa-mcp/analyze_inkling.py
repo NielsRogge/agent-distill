@@ -52,6 +52,10 @@ for _name, _run in _API_RUNS.items():
     }  # fmt: skip
 # The grounded mixed 4B student "F2" (../hf-hub-qa/run-think-mixed-grounded.toml); on MCP evaluated next to the 9B on
 # server 0.5.1 (episodes/sft of the 9B MCP run).
+# F2's recipe with Qwen3.5-397B-A17B's open-ended traces (../hf-hub-qa/run-think-mixed-grounded-397b.toml)
+MODELS["mixed-grounded-397b"] = {
+    "cli": ("qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-v2-pi-160-eval", "episodes/sft/test.jsonl"),
+}
 MODELS["f2-grounded"] = {
     "cli": ("cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-eval", "episodes/sft/test.jsonl"),
     "mcp": ("qwen35-9b-think-hf-hub-qa-mcp-v2-glm-53-pi-160-eval", "episodes/sft/test.jsonl"),

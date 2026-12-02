@@ -1,0 +1,31 @@
+# Collect accepted Qwen3.5-397B-A17B traces (Inference Providers, DeepInfra; thinking on with the model card's sampling)
+# on the 240 open-ended Hub training questions (`open_ended.py`, `agent-distillation-hf/hf-hub-questions-train`),
+# strictly disjoint from the 51 judged eval questions (`judged.py`). Same rubrics (including the Gemini 4 Hydrogen
+# judge), limits and attempts as GLM-5.3's `run-think-open-ended-traces.toml` (#30) and Inkling's (#37). The 397B
+# passes 47/51 judged questions itself (README: "Larger Qwen3.5 models as on-policy teachers"). Feeds
+# `rewrite_grounded_traces.py` and `run-think-mixed-grounded-397b.toml` (F2's recipe with these traces).
+#
+#   distill run examples/hf-hub-qa/run-qwen35-397b-open-ended-traces.toml --dry-run
+task = "open_ended.py"
+teacher = "qwen3.5-397b-a17b"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-397b-a17b-hf-hub-qa-open-ended-pi-160"
+stages = ["traces"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[traces]
+split = "train"
+limit = 240
+attempts = 2
+shards = 2  # 120 questions per shard (cpu-xl via the teacher profile: whole-repo downloads overflow 50 GB)
+
+[budget]
+traces_usd = 12  # ~270 episodes at ~$0.02-0.04/ep (397B judged eval: $0.017/ep); $6/shard cap
+judge_usd = 4    # ~270 Gemini 4 Hydrogen calls (~$2 expected; $2/shard cap)
+gpu_usd = 0

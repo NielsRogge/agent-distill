@@ -521,6 +521,80 @@ roughly $0.6 more); Gemini judge under $1 per open-ended run. Evaluations (all p
 [27B MCP](https://huggingface.co/datasets/agent-distillation-hf/qwen35-27b-hf-hub-qa-mcp-v2-pi-160-eval),
 [27B open-ended](https://huggingface.co/datasets/agent-distillation-hf/qwen35-27b-hf-hub-qa-judged-pi-160-eval). <!-- pragma: allowlist secret -->
 
+### Qwen3.5-397B-A17B as open-ended SFT teacher, F2 recipe (`run-qwen35-397b-open-ended-traces.toml`, `run-think-mixed-grounded-397b*.toml`)
+
+F2 (#33) with one change: the open-ended traces come from Qwen3.5-397B-A17B (Inference Providers, DeepInfra, thinking
+on, recommended sampling) instead of GLM-5.3. Everything else is F2's: the 240 disjoint training questions of
+`open_ended.py` (`timeout=600`, 20 calls, Gemini 4 Hydrogen judge, `pi@1.6.0`), curation to `<= 12` calls, the
+GLM-5.3 grounded rewrite (`rewrite_grounded_traces.py`, re-scored, correctness `>= 0.77`), the same 597 factual GLM-5.3
+traces, and recipe (a) with KL replay (8 passes, `lr=3e-5`, LoRA `r=16`).
+
+| Open-ended traces (240 questions) | Accepted | Attempt-1 pass | Curated (`<= 12` calls) | Calls mean (med) | Answer words (med) | `read_skill` | `hf_errors` | Grounded rewrite kept |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| GLM-5.3 (F2) | 238/240 | 213/240 | 205 | 5.12 (4) | 260 | 198/205 | 0.03 | 194/205 |
+| Inkling-2-Mini | 231/240 | 215/240 | 203 | 5.64 (5) | 237 | 196/203 | 0.06 | - |
+| **Qwen3.5-397B-A17B** | **232/240** | **228/240** | **216** | **4.30 (3)** | **226** | **3/216** | **0.81** | **202/216** |
+
+The 397B's 20 failed episodes: grounded gate 7, judge quality 5, call limit 4, reference miss 2, other 2. No episode
+downloaded a whole repository (the 3 `hf download` calls fetched one README or config file with `--include`). The mix
+is 799 traces (597 + 202); SFT ran 376 updates in 128 min on one H200, held-out drift `2.51e-3` nats/token (F2:
+`3.18e-3`).
+
+Results, first record per question (`pi@1.6.0`, vLLM 0.34.0; F2 was re-run next to the new student on 2026-12-02):
+
+| Model | Open-ended (51) | Factual CLI (377) | Open-ended calls mean (med) | Open-ended `read_skill` | Open-ended call-limit fails | CLI calls mean | CLI `read_skill` | Think words / turn (OE, CLI) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **4B mixed grounded, 397B open-ended traces** | **38/51** | **366/377** | **5.39 (3)** | **2/51** | **2** | **3.25** | **52/377** | **33, 46** |
+| F2, same day (2026-12-02) | 30/51 | - | 9.65 (6) | 51/51 | 11 | - | - | 40, - |
+| F2, same day as the 9B (2026-12-01) | 32/51 | - | 8.47 (5) | 51/51 | 6 | - | - | 38, - |
+| F2, published (#33) | 36/51 | 366/377 | 9.82 (7) | 51/51 | 8 | 4.49 | 377/377 | 41, 52 |
+| Qwen3.5-4B base, thinking | 31/51 | 130/150 ¹ | 6.86 (4) | 0/51 | 5 | 6.09 ¹ | 0/150 ¹ | 27, 31 |
+| Qwen3.5-4B recipe (a) | 33/51 | 145/150 ¹ | 10.39 (8) | 50/51 | 8 | 4.45 ¹ | 138/150 ¹ | 42, 48 |
+| GLM-5.3 (same-day re-run / test) | 43/51 | 375/377 | 5.86 (5) | 49/51 | 0 | 4.27 | 345/377 | 64, 43 |
+| Qwen3.5-397B-A17B (2026-12-01) | 47/51 | 352/377 | 3.90 (2) | 0/51 | 1 | 5.14 | 4/377 | 36, 32 |
+
+¹ On `test[:150]`; paired tests below use those 150 rows.
+
+Exact McNemar tests, new student only / other only, two-sided `p`:
+
+| Against | Open-ended (51) | Factual CLI |
+| --- | --- | --- |
+| F2, same day (primary) | 14 / 6, p = 0.12 | - |
+| F2, published | 10 / 8, p = 0.81 | 8 / 8, p = 1.0 |
+| Qwen3.5-4B base, thinking | 13 / 6, p = 0.17 | 17 / 4, p = 0.0072 (150) |
+| Qwen3.5-4B recipe (a) | 11 / 6, p = 0.33 | 3 / 5, p = 0.73 (150) |
+| GLM-5.3 (re-run; pilot) | 5 / 10, p = 0.30; 4 / 7, p = 0.55 | 1 / 10, p = 0.012 |
+| Qwen3.5-397B-A17B | 2 / 11, p = 0.022 | 20 / 6, p = 0.0094 |
+
+Open-ended failures (any reason), new student vs same-day F2: call limit 2 vs 11, judge correctness 5 vs 6, grounded
+gate 3 vs 3, and one each of reference miss, relevance, timeout and no final answer (F2: output limit, timeout, no
+final answer). By category the gain is in discovery (4/8 vs 0/8, where F2 ran out of calls) and spaces (4/5 vs 2/5).
+
+**Reading.**
+- **Best open-ended result so far:** 38/51 is the best open-ended score of any Qwen3.5-4B student, at no cost on
+  factual CLI (366/377, identical to F2).
+- **Not significant:** the gain over F2 is not significant at 51 questions. F2 alone scored 30, 32 and 36 on three
+  days, a spread as large as the gain.
+- **Behaviour the student copied from the 397B:**
+  - It answers in fewer calls: 5.4 against 9.7 on open-ended and 3.3 against 4.5 on CLI.
+  - It mostly skips the skill file: 2/51 open-ended, 52/377 CLI.
+  - Fewer calls are why it rarely hits the 20-call limit.
+- **Skipping the skill did not cost factual accuracy:** the factual traces are unchanged GLM-5.3 traces that read it,
+  yet the student now skips it on CLI too, and the 397B's own factual weakness (352/377, mostly `base_params`) did not
+  transfer.
+- **Still behind its teacher:** it remains 9 questions below the 397B on open-ended (p = 0.022).
+
+Spend: about $12.5 for the 240-question traces (397B through Inference Providers, Gemini judge, CPU) and the
+grounded rewrite (GLM-5.3); SFT on one H200 $10.7; evaluations on one H200 $12.3 (147 min: CLI 79, open-ended
+33 + 35); Gemini judge under $1. About $36 in total, about $1 over the $35 cap, because the evaluations took longer
+than projected.
+Artifacts (public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08)):
+[397B open-ended traces](https://huggingface.co/datasets/agent-distillation-hf/qwen35-397b-a17b-hf-hub-qa-open-ended-pi-160-traces),
+[grounded rewrite](https://huggingface.co/datasets/agent-distillation-hf/qwen35-397b-a17b-hf-hub-qa-open-ended-grounded-pi-160-traces),
+[LoRA adapter](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-v2-pi-160-lora),
+[CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-v2-pi-160-eval),
+[open-ended eval, with the same-day F2](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-judged-pi-160-eval). <!-- pragma: allowlist secret -->
+
 ## Running it
 
 ```bash
@@ -599,6 +673,16 @@ uv run distill run examples/hf-hub-qa/run-qwen35-397b-a17b.toml --dry-run       
 uv run distill run examples/hf-hub-qa/run-qwen35-35b-a3b.toml --dry-run            # and -judged, ../hf-hub-qa-mcp/
 uv run --extra hub python examples/hf-hub-qa-mcp/analyze_inkling.py --task cli --model qwen3.5-397b-a17b
 uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model qwen3.5-397b-a17b
+
+# Qwen3.5-397B-A17B open-ended traces -> grounded rewrite -> F2 recipe SFT + evals (same-day F2 in the judged config)
+uv run distill run examples/hf-hub-qa/run-qwen35-397b-open-ended-traces.toml --dry-run
+uv run --extra hub python examples/hf-hub-qa/rewrite_grounded_traces.py --dry-run \
+  --source-repo agent-distillation-hf/qwen35-397b-a17b-hf-hub-qa-open-ended-pi-160-traces \
+  --output-repo agent-distillation-hf/qwen35-397b-a17b-hf-hub-qa-open-ended-grounded-pi-160-traces
+uv run distill run examples/hf-hub-qa/run-think-mixed-grounded-397b.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-think-mixed-grounded-397b-judged.toml --dry-run
+uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model mixed-grounded-397b
+uv run --extra hub python examples/hf-hub-qa-mcp/analyze_inkling.py --task cli --model mixed-grounded-397b
 
 # Secondary judged evaluation (teacher pilot / student eval)
 uv run distill run examples/hf-hub-qa/run-judged-pilot.toml --dry-run
