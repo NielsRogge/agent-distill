@@ -23,6 +23,7 @@ from agent_distill.records import mcnemar_exact
 NS = "agent-distillation-hf"
 JUDGED = "hf-hub-qa-judged-glm-53-pi-160-eval"
 BASE, SFT = "episodes/base/seed.jsonl", "episodes/sft/seed.jsonl"
+MIXED_397B = "qwen35-4b-think-cfx-a-mixed-grounded-397b-hf-hub-qa-judged-pi-160-eval"
 BASELINES = {
     "qwen-base-think": (f"cursor-qwen35-4b-think-cfx-a-curated-{JUDGED}", BASE),
     "qwen-recipe-a": (f"qwen35-4b-think-cfx-a-{JUDGED}", SFT),
@@ -45,6 +46,10 @@ MODELS = {
     # The grounded mixed 4B student F2 (run-think-mixed-grounded-judged.toml). Not named qwen-*, so the difficulty
     # buckets keep the 5 students the Inkling analysis used.
     "f2-grounded": ("cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-judged-pi-160-eval", SFT),
+    # F2's recipe with Qwen3.5-397B-A17B's open-ended traces, and F2 re-run next to it on the same day
+    # (run-think-mixed-grounded-397b-judged.toml)
+    "mixed-grounded-397b": (MIXED_397B, SFT),
+    "f2-grounded-same-day-2": (MIXED_397B, "episodes/f2/seed.jsonl"),
     "qwen3.5-4b-mixed-inkling": (
         "cursor-qwen35-4b-think-cfx-a-mixed-inkling-hf-hub-qa-judged-pi-160-eval",
         SFT,
