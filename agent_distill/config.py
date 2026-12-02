@@ -341,7 +341,12 @@ class HubSettings:
 class EvalSettings:
     splits: list[str] = field(default_factory=lambda: ["test"])
     limit: int = 50  # first N rows of each split after the task's filter
+    # Episodes per row (independent samples, all recorded with their `attempt` number), for a mean pass rate per
+    # question instead of one noisy verdict; analyses that compare to single-run results use attempt 1.
+    attempts: int = 1
     concurrency: int = 8
+    flavor: str = ""  # GPU of the students' eval jobs (default: the student profile's [serve] flavor)
+    job_timeout: str = ""  # their job timeout (default: the student profile's [serve] timeout)
     timeout: float = 180
     max_tool_calls: int = 15
     # Which models to evaluate: variants of this run (base, sft, grpo, teacher) ...
