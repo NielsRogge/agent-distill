@@ -411,6 +411,7 @@ The stage graph is the one in url-extraction's `pipeline.py`, rewritten around a
 | `merge` | Merges the SFT adapter into the student. | `<run>-sft-merged` |
 | `probe` | K attempts per row under rollout conditions; keeps rows solved on some attempts but not all. | `qualified-ids.txt` in `<run>-eval/difficulty/` |
 | `grpo` | GRPO in the harness with `reward` from the rubric set, then a merge. | `<run>-grpo-lora`, `<run>-grpo-merged` |
+| `opd` | On-policy distillation: the student plays in the harness, a teacher with its tokenizer scores every token it wrote (see below). | `<run>-opd-lora`, `<run>-opd-rollouts` |
 | `eval` | Base, SFT, GRPO and teacher variants over the splits, with summaries and McNemar tests. | `<run>-eval`, `<run>-eval-raw` (always private) |
 | `publish` | Credential scan, visibility changes, collection notes, cards. | (Hub settings) |
 | `rescore` | Recomputes every record's scores from stored episodes. | a report |
@@ -517,6 +518,80 @@ true`. A run opts out with `[sft] replay = false` and `args = ["--think-target",
 
 This keeps GitHub credentials out of jobs. Once the package is on PyPI, a released version can be pinned
 instead.
+
+### On-policy distillation (`opd`)
+
+SFT teaches the student from the teacher's trajectories, so it never sees its own mistakes; on-policy distillation
+(Agarwal et al.; Thinking Machines' "on-policy distillation"; VOPD, arXiv 2611.30325) has the student play its own
+episodes and a teacher score every token the student wrote. `stages.opd` does that inside the pinned harness, for a
+teacher that shares the student's tokenizer (Qwen3.5-27B for Qwen3.5-4B: byte-identical tokenizers, vocabulary
+248,320, checked by `tests/test_opd.py`).
+
+**A decoupled loop**, one round at a time, in one job on two GPUs (`h200x2`):
+
+1. The student, served by vLLM on GPU 1 with its current LoRA adapter (`policy-r<k>`), plays N episodes in Pi through
+   the OpenEnv capture proxy (as GRPO's rollouts do). Each episode runs exactly as its evaluation does: the task file,
+   its limits (factual 300 s / 15 calls, open-ended 600 s / 20 calls), the system prompt, the skill and the student's
+   serving flags (`stages.eval.vllm_command`'s parsers, eager mode and revision), plus the capture flags.
+2. The teacher, served by vLLM on GPU 0, scores the engine's own token ids of every episode (`/v1/completions` with a
+   token-id prompt and `prompt_logprobs`): the logprob of each token the student wrote, and its top-k.
+3. The trainer (GPU 1, next to the student's vLLM) takes one or more LoRA updates on those scores.
+4. The new adapter is saved, made text-only (`prepare_text_adapter`) and hot-loaded into the student's vLLM by name;
+   the next round plays with it. Within a round, later updates are slightly off-policy; the importance ratio and its
+   PPO clip correct for that.
+
+**Why not TRL's `DistillationTrainer` with `environment_factory`.** Its environment loop is TRL's own: it calls the
+tools itself and renders the conversation with the tokenizer's chat template. The student would then train on a
+prompt Pi never sent: OpenEnv measured that a local re-render of Qwen3.5-4B requests matched the engine's prompt ids on
+0 of 28 live turns, and training on the difference collapsed a run (`openenv.core.harness.capture.contract`). The
+decoupled loop never re-renders: the trainer and the teacher see exactly the ids vLLM produced for Pi's requests
+(`episode_chains`, `score_chain`; the parity tests check that the trained ids are the engine's prompt + completion ids,
+the teacher is sent the same ids, and only completion positions are trained). Each round still measures the re-render
+match rate (`rerender_exact` in `metrics.jsonl`), as the evidence for this choice. Keeping Pi's rendering in TRL would
+need a custom rollout function around the capture proxy, which is this loop with more moving parts.
+
+**Loss.** For each trained token x with behaviour logprob log π_old(x) (from vLLM) and teacher logprob log p_T(x), the
+advantage is log p_T(x) − log π_old(x), the negative per-token reverse-KL estimate; the loss is the PPO-clipped
+importance-sampled policy gradient on it, summed and divided by the update's trained tokens. Sampling is at temperature
+1.0 (`--temperature`), so the estimate is of the student's own distribution. An optional teacher top-k cross-entropy
+(`--topk-weight`) adds a dense forward-KL term on the teacher's top-k.
+
+**Mask.** Only the student's actions (tool calls) and final answers are trained, with their end-of-turn tokens:
+- prompt tokens (system prompt, question, tool outputs, history) never are;
+- the student's reasoning, up to and including `</think>`, is masked by default (recipe (a)'s lesson: supervising
+  reasoning made students overthink). `--train-reasoning` trains it too, for the masked-vs-unmasked ablation. The
+  teacher still scores reasoning tokens, and each round reports their reverse KL separately.
+
+**Anchor.** A KL anchor to the *starting* adapter (a frozen second copy of it, PEFT adapter `anchor`): KL(p_start ‖
+p_θ) on samples of the shared out-of-domain replay pool (the SFT stage's, `--replay-per-update` per update), as recipe
+(a)'s replay anchors SFT to the base. `--beta` adds an on-policy k3 KL to the starting adapter on the trained tokens
+(off by default: in-domain anchoring holds the policy in place). Held-out drift (KL per token on the replay pool's
+held-out samples) is reported at the start and the end against both the starting adapter and the base model, the
+latter comparable to the SFT stage's `heldout_kl_per_token`.
+
+**Prompts.** A mix of task files' train rows (`[opd] tasks`, `shares`): for hf-hub-qa, factual `task.py` rows and the
+240 open-ended `open_ended.py` questions, half each by default, without repeats within a pass. No teacher traces are
+needed. The rubric reward (judge included) is computed per episode and recorded, never trained on.
+
+**Records.** Every rollout is written by the record writer (redacted) with its Pi session to the private
+`<run>-opd-rollouts` dataset (public only through `publish`'s credential scan), with `harness@version`, both vLLM
+versions, the policy name and the round in its metadata. Per-round metrics (`metrics.jsonl`: reverse KL, teacher top-1
+agreement, importance ratio, clip fraction, anchor KL, behaviour per task: reward, passes, calls, call-limit hits,
+skill reads), per-episode outcomes and the drift report (`opd_report.json`) go with the adapter to `<run>-opd-lora`.
+
+**Cost (hf-hub-qa, Qwen3.5-4B ← Qwen3.5-27B, `h200x2` at $10/h).**
+
+| Part | Estimate |
+|---|---|
+| Startup: dependencies, both models, two vLLM servers | ~20 min, ~$3.5 |
+| Rollouts, 64 episodes at 32 concurrent (open-ended episodes up to 600 s) | ~12 min |
+| Teacher scoring, ~64 × 3 chains × ~10k tokens of prefill | ~4 min |
+| Two updates (forward + backward of every chain, replay anchor) | ~6 min |
+| **One round** | **~22 min, ~$3.7** |
+| **Run: 10 rounds** (640 episodes, ~1.3 passes over the open-ended questions) | **~4 h, ~$40** plus ~$5 of judge |
+| Evaluation: factual CLI 377 (H200) and open-ended 204 × 2 (A100), OPD student and the #44 start on the same day | ~$28 GPU plus ~$14 judge |
+
+The smoke round (16 episodes, 1 update) is bounded by its 75-minute timeout ($12.5).
 
 ## 8. Hub, safety and cost
 

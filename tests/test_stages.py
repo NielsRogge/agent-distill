@@ -150,7 +150,8 @@ def test_artifacts_cover_every_stage():
         repo.removeprefix("agent-distillation-hf/qwen35-4b-paper-urls-glm53-opencode-232-smoke-")
         for repo, _, _ in artifacts
     ]
-    assert suffixes == ["traces", "lora", "sft-merged", "grpo-lora", "grpo-merged", "eval", "summaries", "replay"]
+    assert suffixes == ["traces", "lora", "sft-merged", "grpo-lora", "grpo-merged", "opd-lora", "opd-rollouts", "eval",
+                        "summaries", "replay"]  # fmt: skip
     assert all("opencode@2.3.2" in note for _, _, note in artifacts[:-1])  # the replay pool depends on the student only
 
 
