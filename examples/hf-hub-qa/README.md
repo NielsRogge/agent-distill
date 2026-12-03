@@ -27,7 +27,7 @@ Full-CoT SFT on the remaining splits: **369/377 (97.9%)** on full `test` (`98.9%
 - **Full-CoT SFT (`run-think-fullcot.toml`) and its generalization trade-off:** trained on 1,025 traces (all 1,162 train rows filtered to `hf_errors=0` and `tool_calls<=12`) with full reasoning supervision (`keep_reasoning=true`, 3 epochs, cosine `lr=1e-4`, LoRA `r=32`, no KL replay).
   - Scores 148/150 on `test[:150]` (3 ahead / 0 behind recipe (a), `p = 0.25`, not significant; both get 148/150 on `fact_correct`, with the 3 differences being grounding misses on recipe (a)). Because it changes data volume, zero-error curation, target format, and schedule at once, the difference cannot be attributed to full-CoT targets alone.
   - On the 51 open-ended judged questions (`run-think-fullcot-judged.toml`), it drops to **26/51 (51.0%)** vs. GLM-5.3's **43/51 (84.3%)**: 3 epochs on terse factoid lookups without KL replay over-specializes the 4B model, causing 11/25 failures to hit the 20-call limit on broad prompts and 13/25 to miss the quality bar. Recipe (a), with KL replay, scores **33/51 (64.7%)** there (12 ahead / 5 behind full-CoT, `p = 0.14`): the direction #21 predicted, but not significant at 51 questions, and the thinking base has not been run on them.
-- **Open-ended comparisons need more than the 51 seed questions:** at 51 questions and one episode only differences of about 10 questions are detectable, and F2 alone scored 30-36 there on three days, mostly from agent sampling. On seed + 153 held-out `test` questions with 2 episodes each, F2 with Qwen3.5-397B-A17B open-ended traces beats F2 by 12 points (0.755 vs 0.632, p < 0.001), and F2 beats recipe (a) by 11 (see [Reliable open-ended evaluation](#reliable-open-ended-evaluation-judge-noise-a-held-out-test-split-and-repeated-episodes-run-repeated-judgedtoml)).
+- **Open-ended comparisons need more than the 51 seed questions:** at 51 questions and one episode only differences of about 10 questions are detectable, and F2 alone scored 30-36 there on three days, mostly from agent sampling. On seed + 153 held-out `test` questions with 2 episodes each, F2 with Qwen3.5-397B-A17B open-ended traces beats F2 by 12 points (0.755 vs 0.632, p < 0.001), and F2 beats recipe (a) by 11 (see [Reliable open-ended evaluation](#reliable-open-ended-evaluation-judge-noise-a-held-out-test-split-and-repeated-episodes-run-repeated-judgedtoml)). Qwen3.5-27B open-ended traces do as well as the 397B's: 0.787, +6.5 of 204 over the 397B-trace student, not significant (see [Qwen3.5-27B as open-ended SFT teacher](#qwen35-27b-as-open-ended-sft-teacher-f2-recipe-run-qwen35-27b-open-ended-tracestoml-run-think-mixed-grounded-27btoml-run-repeated-judged-27btoml)).
 - **Why non-thinking base struggles with a shell:** with thinking off, base Qwen3.5-4B ignores the `hf-cli` skill (2% of episodes), writes `curl`/Python scrapers (130/150 episodes), and runs out of calls (40/150). Action-only SFT lifts it by +30.7 points (62 fixed / 16 broken, `p = 1.5e-7`) to match the MCP SFT student (78.0% vs. 80.0%), though recursive file counts (`gguf_count` 6/15, `safetensors_count` 5/15) remain hard without thinking or GRPO.
 
 ### Per-template breakdown (`test[:150]`)
@@ -706,6 +706,94 @@ uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py \
 uv run --extra hub python examples/hf-hub-qa/judge_noise.py --help   # judge re-scoring
 ```
 
+### Qwen3.5-27B as open-ended SFT teacher, F2 recipe (`run-qwen35-27b-open-ended-traces.toml`, `run-think-mixed-grounded-27b.toml`, `run-repeated-judged-27b.toml`)
+
+The 397B experiment above with a smaller teacher: Qwen3.5-27B (Inference Providers, DeepInfra, thinking on) writes the
+open-ended traces. Everything else is unchanged: the same 240 training questions, rubrics, Gemini judge, limits,
+curation to `<= 12` calls, GLM-5.3 grounded rewrite, 597 factual GLM-5.3 traces and SFT config. An SFT dry-run diff
+against `run-think-mixed-grounded-397b.toml` differs only in the run name and the open-ended traces repo.
+
+| Open-ended traces (240 questions) | Accepted | Attempt-1 pass | Curated (`<= 12` calls) | Calls mean (med) | Answer words (med) | Novel-token ratio (med) | `read_skill` | `hf_errors` | Grounded rewrite kept |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| GLM-5.3 (F2) | 238/240 | 213/240 | 205 | 5.12 (4) | 260 | 0.552 | 198/205 | 0.03 | 194/205 |
+| Inkling-2-Mini | 231/240 | 215/240 | 203 | 5.64 (5) | 237 | 0.512 | 196/203 | 0.06 | - |
+| Qwen3.5-397B-A17B | 232/240 | 228/240 | 216 | 4.30 (3) | 226 | 0.698 | 3/216 | 0.81 | 202/216 |
+| **Qwen3.5-27B** | **221/240** | **211/240** | **199** | **4.39 (3)** | **244** | **0.673** | **43/199** | **0.51** | **183/199** |
+
+The novel-token ratio is the share of distinct answer tokens that never appear in the episode's tool output; all
+four rows were recomputed with one script, so they are within 0.01 of the ratios published above. After the grounded
+rewrite the ratio is 0.44 (27B), 0.46 (397B) and 0.35 (GLM-5.3).
+
+- **Failed episodes (258):** judge quality 16, grounded gate 11, call limit 8, reference miss 2.
+- **Fewer second attempts:** both trace shards stopped at their $4 teacher caps ($4.06, $4.22). The 27B cost $0.032 per
+  episode, twice the estimate, so about 11 failed questions got no second attempt.
+- **No whole-repo downloads:** no episode downloaded a whole repository.
+- **SFT:** the mix is 780 traces (597 + 183). SFT ran 368 updates in 126 min on one H200, with held-out drift
+  `2.61e-3` nats/token (397B student: `2.51e-3`).
+
+**Open-ended results** (the `run-repeated-judged.toml` setup: seed 51 + test 153, 2 episodes per question, 600 s,
+20 calls, Gemini judge, `pi@1.6.0`, vLLM 0.34.0). The 27B-trace student ran on 2026-12-03. The 397B student and F2 are
+the 2026-12-02 records of the reliable-evaluation section above, not a same-day re-run, and judge and Hub data can drift between days.
+Mean per-question pass rate, 95% bootstrap CI:
+
+| Model | Seed (51) | Test (153) | All (204) | Calls mean (med) | Call-limit fails | `read_skill` | Think words / turn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **4B mixed grounded, 27B open-ended traces** | **0.804** [0.72, 0.88] | **0.781** [0.73, 0.83] | **0.787 (160.5)** [0.74, 0.83] | **5.9 (4)** | **20 / 408** | **241 / 408** | **31** |
+| 4B mixed grounded, 397B open-ended traces | 0.775 [0.68, 0.86] | 0.748 [0.69, 0.80] | 0.755 (154) [0.71, 0.80] | 6.5 (4) | 28 / 408 | 13 / 408 | 31 |
+| F2 | 0.696 [0.59, 0.80] | 0.611 [0.55, 0.68] | 0.632 (129) [0.57, 0.69] | 10.1 (7) | 66 / 401 | 401 / 401 | 41 |
+
+Paired comparisons (difference in questions, 95% CI of the per-question difference, questions won / lost, `p` from
+the sign-flip permutation test):
+
+| Comparison | Seed (51) | Test (153) | All (204) |
+| --- | --- | --- | --- |
+| 27B student vs 397B student (primary) | +1.5 [-0.08, +0.13], 11 / 9, p = 0.71 | +5.0 [-0.02, +0.09], 34 / 25, p = 0.29 | +6.5 [-0.02, +0.08], 45 / 34, p = 0.24 |
+| 27B student vs F2 | +5.5 [+0.01, +0.22], 14 / 7, p = 0.077 | **+26.0 [+0.11, +0.23], 57 / 15, p < 0.001** | **+31.5 [+0.10, +0.21], 71 / 22, p < 0.001** |
+
+With attempt 1 only: 27B vs 397B +6 of 204 (31 / 25, p = 0.51); 27B vs F2 +31 (44 / 13, p < 0.001). The smallest
+difference this setup detects for 27B vs 397B is about 14 questions (0.07). Open-ended failures, 27B / 397B / F2
+episodes: judge quality 32 / 42 / 36, grounded gate 21 / 12 / 26, call limit 20 / 28 / 66, reference miss 9 / 11 / 9,
+timeout 2 / 5 / 4. Agent noise (questions whose two episodes disagree): 25%, 29%, 25%.
+
+**Factual CLI (377, 1 episode, H200):**
+
+| Model | Passed | Calls mean (med) | Call-limit fails | `read_skill` | Think words / turn |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **27B student** | **365/377** | **3.26 (3)** | **3** | **211/377** | **52** |
+| 397B student | 366/377 | 3.25 (3) | 2 | 52/377 | 46 |
+| F2 | 366/377 | 4.49 (4) | 0 | 377/377 | 52 |
+
+Exact McNemar, 27B student only / other only: against the 397B student 7 / 8, p = 1.0; against F2 8 / 9, p = 1.0.
+
+**Reading.**
+- **A 27B teacher is as good as the 397B one:** the 27B-trace student is 6.5 questions ahead of the 397B-trace student on
+  204 open-ended questions (0.787 vs 0.755). That is not significant (p = 0.24) and is below the 14 questions this setup
+  can detect, so the two teachers tie. Both students are well ahead of F2: the 27B student by 31.5 (p < 0.001), and by
+  26 on the held-out test split alone. Factual CLI is unchanged (365, 366, 366 of 377).
+- **What transfers is fewer calls, not skipping the skill:**
+  - Like the 397B, the 27B answers in few calls (4.4 per trace), and its student hits the 20-call limit about as rarely
+    as the 397B student (20 against 28 of 408), against F2's 66.
+  - Unlike the 397B, the 27B read the skill file in a fifth of its traces. Its student reads the skill in 59% of
+    open-ended and 56% of CLI episodes, against 3% and 14% for the 397B student, with the same scores.
+  - So F2's deficit comes from its long call chains, not from reading the skill.
+- **Grounding:** the 27B student fails the grounded gate more often than the 397B student (21 against 12 episodes) and
+  the judge less (32 against 42).
+
+Spend: about $48 of the $50 cap (raised from $45 when the evaluations were projected at $46-48).
+- Traces: $8.3 teacher plus about $4.4 judge, and the smoke about $0.2.
+- Grounded rewrite: about $5 (GLM-5.3 plus judge).
+- SFT on one H200: $10.5 (126 min).
+- CLI eval on one H200: $6.4 (77 min).
+- Open-ended eval on one A100: $6.6 (44 + 115 min), plus about $6.9 judge (408 calls).
+
+Artifacts (public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08)):
+[27B open-ended traces](https://huggingface.co/datasets/agent-distillation-hf/qwen35-27b-hf-hub-qa-open-ended-pi-160-traces),
+[grounded rewrite](https://huggingface.co/datasets/agent-distillation-hf/qwen35-27b-hf-hub-qa-open-ended-grounded-pi-160-traces),
+[smoke traces](https://huggingface.co/datasets/agent-distillation-hf/qwen35-27b-hf-hub-qa-open-ended-pi-160-smoke-traces),
+[LoRA adapter](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-lora),
+[CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-eval),
+[open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-judged-repeated-pi-160-eval). <!-- pragma: allowlist secret -->
+
 ## Running it
 
 ```bash
@@ -794,6 +882,14 @@ uv run distill run examples/hf-hub-qa/run-think-mixed-grounded-397b.toml --dry-r
 uv run distill run examples/hf-hub-qa/run-think-mixed-grounded-397b-judged.toml --dry-run
 uv run --extra hub python examples/hf-hub-qa/analyze_inkling_judged.py --model mixed-grounded-397b
 uv run --extra hub python examples/hf-hub-qa-mcp/analyze_inkling.py --task cli --model mixed-grounded-397b
+
+# Qwen3.5-27B open-ended traces -> grounded rewrite -> F2 recipe SFT + CLI eval + repeated open-ended eval
+uv run distill run examples/hf-hub-qa/run-qwen35-27b-open-ended-traces.toml --dry-run
+uv run --extra hub python examples/hf-hub-qa/rewrite_grounded_traces.py --dry-run \
+  --source-repo agent-distillation-hf/qwen35-27b-hf-hub-qa-open-ended-pi-160-traces \
+  --output-repo agent-distillation-hf/qwen35-27b-hf-hub-qa-open-ended-grounded-pi-160-traces
+uv run distill run examples/hf-hub-qa/run-think-mixed-grounded-27b.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-repeated-judged-27b.toml --dry-run
 
 # Secondary judged evaluation (teacher pilot / student eval)
 uv run distill run examples/hf-hub-qa/run-judged-pilot.toml --dry-run
