@@ -6,6 +6,8 @@ This is the MCP twin of [`hf-hub-qa`](../hf-hub-qa/README.md), which answers the
 
 ## Headline results
 
+> **Consolidated results:** [docs/RESULTS.md](../../docs/RESULTS.md) has one table for both twins, with paired tests for every headline claim; it adds same-day factual MCP numbers on server 0.5.3 (`run-consolidated-*.toml`).
+
 Evaluated on all **377 test questions** of `agent-distillation-hf/hf-hub-facts-v2` in `pi@1.6.0` against HF MCP server `0.4.39`:
 
 | Model | Thinking | Passed | MCP calls / ep | Failed MCP calls |

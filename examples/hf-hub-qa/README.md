@@ -6,6 +6,8 @@ This is the CLI twin of [`hf-hub-qa-mcp`](../hf-hub-qa-mcp/README.md), which ans
 
 ## Headline results
 
+> **Consolidated results:** [docs/RESULTS.md](../../docs/RESULTS.md) has one table for both twins, with paired tests for every headline claim; it adds the reliable open-ended scores, a second training seed of the 397B-trace student (`run-think-mixed-grounded-397b-seed1.toml`) and LFM3 on the reliable open-ended setup (`run-repeated-judged-lfm3.toml`).
+
 Evaluated on `test[:150]` of `agent-distillation-hf/hf-hub-facts-v2` (first record per row; the teacher had no reruns, so first and final records are identical):
 
 | Model | Thinking | Passed | Tool calls / ep | `hf` errors / ep | Read skill | Hit call limit |
