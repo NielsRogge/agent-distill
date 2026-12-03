@@ -1,0 +1,33 @@
+# Consolidated MCP factual evaluation (docs/RESULTS.md): all 377 test questions of hf-hub-facts-v2, 1 attempt, on
+# the live HF MCP server of the day (`allow_mcp_drift`: records keep the live server version and tool digest next to
+# the 0.4.39 snapshot), so every model in the consolidated table is scored on the same server version.
+# Inkling-2-Mini with 8,192 output tokens (`run-inkling-8k.toml`'s settings), on one RTX PRO 6000.
+#
+#   distill run examples/hf-hub-qa-mcp/run-consolidated-inkling-8k.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "inkling-2-mini-8k"
+harness = "pi@1.6.0"
+name = "inkling-2-mini-8k-hf-hub-qa-mcp-consolidated-pi-160"
+stages = ["eval"]
+profiles = ["../inkling-2-mini"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-inkling-2-mini-6b0a9ec95a43b05307ad5884"  # Hub QA · Inkling-2-Mini (family)
+raw_logs = false
+
+[eval]
+splits = ["test"]
+limit = 377
+concurrency = 4
+timeout = 300
+max_tool_calls = 15
+variants = ["base"]
+allow_mcp_drift = true
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 10
