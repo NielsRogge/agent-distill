@@ -17,11 +17,10 @@ A decoupled loop, one round at a time:
           with a KL anchor to the starting adapter on out-of-domain replay samples;
     (iv)  the new adapter is hot-loaded into the student's vLLM by name, and the next round plays with it.
 
-Why not TRL's `DistillationTrainer` with `environment_factory`: it runs its own tool loop and re-renders the
-conversation with the tokenizer's chat template, and a re-render of Pi's requests does not reproduce the engine's
-prompt (OpenEnv measured 0/28 exact turns on Qwen3.5-4B; this stage records the rate in every round). Training on a
-prompt the student never saw is the parity break this repository exists to avoid, so the trainer here only ever sees
-the engine's ids, and the teacher is sent the same ids.
+Why not TRL's `DistillationTrainer` with `environment_factory`: it runs its own tool loop (not the pinned Pi) and trains
+on the tokenizer's re-rendering of the conversation. Here episodes run in Pi, and the trainer and the teacher only ever
+see the engine's ids. Each round records how often a re-render would have matched them (`rerender_exact`): 58/58 calls
+in the smoke round for Qwen3.5-4B, against OpenEnv's 0/28 in another setup, so the stage never relies on it.
 """
 
 from __future__ import annotations

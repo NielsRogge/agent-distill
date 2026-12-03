@@ -33,7 +33,7 @@ tasks = ["task.py", "open_ended.py"]
 shares = [0.5, 0.5]
 timeout = "6h"
 args = [
-  "--rounds", "10",
+  "--rounds", "8",
   "--episodes-per-round", "64",
   "--updates-per-round", "2",
   "--max-concurrent-rollouts", "32",
@@ -50,5 +50,5 @@ variants = ["opd"]
 
 [budget]
 traces_usd = 0
-judge_usd = 10  # ~640 open-ended rollouts would need ~$11 at $0.017; the cap stops judging, never training
+judge_usd = 6  # ~256 open-ended rollouts at ~$0.017; the cap stops judging, never training
 gpu_usd = 65  # the OPD job's worst case: 6 h on 2x H200 ($10/h)

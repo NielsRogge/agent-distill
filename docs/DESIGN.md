@@ -541,14 +541,17 @@ teacher that shares the student's tokenizer (Qwen3.5-27B for Qwen3.5-4B: byte-id
    PPO clip correct for that.
 
 **Why not TRL's `DistillationTrainer` with `environment_factory`.** Its environment loop is TRL's own: it calls the
-tools itself and renders the conversation with the tokenizer's chat template. The student would then train on a
-prompt Pi never sent: OpenEnv measured that a local re-render of Qwen3.5-4B requests matched the engine's prompt ids on
-0 of 28 live turns, and training on the difference collapsed a run (`openenv.core.harness.capture.contract`). The
-decoupled loop never re-renders: the trainer and the teacher see exactly the ids vLLM produced for Pi's requests
-(`episode_chains`, `score_chain`; the parity tests check that the trained ids are the engine's prompt + completion ids,
-the teacher is sent the same ids, and only completion positions are trained). Each round still measures the re-render
-match rate (`rerender_exact` in `metrics.jsonl`), as the evidence for this choice. Keeping Pi's rendering in TRL would
-need a custom rollout function around the capture proxy, which is this loop with more moving parts.
+tools itself, so the student would play in TRL's loop rather than in Pi (Pi's tools, extension, skill, call limit and
+history handling), and it trains on the tokenizer's re-rendering of the conversation rather than on what the engine
+saw. The decoupled loop keeps both: episodes run in the pinned Pi, and the trainer and the teacher see exactly the ids
+vLLM produced for Pi's requests (`episode_chains`, `score_chain`; the parity tests check that the trained ids are the
+engine's prompt + completion ids, the teacher is sent the same ids, and only completion positions are trained).
+- **Re-rendering, measured.** Each round compares the template's re-render of the request Pi sent with the engine's
+  prompt ids (`rerender_exact` in `metrics.jsonl`). In the smoke round (Qwen3.5-4B, `pi@1.6.0`, transformers 5.14.1,
+  vLLM 0.34.0) it matched on 58/58 calls, so for this pair re-rendering happens to be exact. OpenEnv's capture contract
+  reports 0/28 for Qwen3.5-4B in another setup, so the match is not guaranteed and the stage does not rely on it.
+- **Simpler of the two.** Keeping Pi in TRL would need a custom rollout function around the capture proxy, which is
+  this loop inside TRL's trainer; the stage reuses GRPO's capture session and the SFT stage's anchor instead.
 
 **Loss.** For each trained token x with behaviour logprob log π_old(x) (from vLLM) and teacher logprob log p_T(x), the
 advantage is log p_T(x) − log π_old(x), the negative per-token reverse-KL estimate; the loss is the PPO-clipped
@@ -579,19 +582,19 @@ versions, the policy name and the round in its metadata. Per-round metrics (`met
 agreement, importance ratio, clip fraction, anchor KL, behaviour per task: reward, passes, calls, call-limit hits,
 skill reads), per-episode outcomes and the drift report (`opd_report.json`) go with the adapter to `<run>-opd-lora`.
 
-**Cost (hf-hub-qa, Qwen3.5-4B ← Qwen3.5-27B, `h200x2` at $10/h).**
+**Cost (hf-hub-qa, Qwen3.5-4B ← Qwen3.5-27B, `h200x2` at $10/h).** Measured on the smoke round (16 episodes, 1
+update; job 15 min, about $2.5): startup about 5 min, rollouts 169 s, teacher scoring 26 s, training 365 s (about
+23 s per episode: full forward and backward passes over chains of ~10-20k tokens, plus the replay anchor). Scaled:
 
 | Part | Estimate |
 |---|---|
-| Startup: dependencies, both models, two vLLM servers | ~20 min, ~$3.5 |
-| Rollouts, 64 episodes at 32 concurrent (open-ended episodes up to 600 s) | ~12 min |
-| Teacher scoring, ~64 × 3 chains × ~10k tokens of prefill | ~4 min |
-| Two updates (forward + backward of every chain, replay anchor) | ~6 min |
-| **One round** | **~22 min, ~$3.7** |
-| **Run: 10 rounds** (640 episodes, ~1.3 passes over the open-ended questions) | **~4 h, ~$40** plus ~$5 of judge |
+| Startup: dependencies, both models, two vLLM servers | ~6 min |
+| Rollouts, 64 episodes at 32 concurrent (open-ended episodes up to 600 s) | ~8 min |
+| Teacher scoring | ~2 min |
+| Training, two updates over 64 episodes | ~25 min |
+| **One round of 64 episodes** | **~35 min, ~$5.8** |
+| **Run: 8 rounds** (512 episodes, ~1.1 passes over the open-ended questions) | **~4.7 h, ~$48** (6 h timeout, $60 worst case), ~$4 judge |
 | Evaluation: factual CLI 377 (H200) and open-ended 204 × 2 (A100), OPD student and the #44 start on the same day | ~$28 GPU plus ~$14 judge |
-
-The smoke round (16 episodes, 1 update) is bounded by its 75-minute timeout ($12.5).
 
 ## 8. Hub, safety and cost
 
