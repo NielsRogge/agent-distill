@@ -1,0 +1,39 @@
+# Reliable open-ended evaluation (#43's setup) of LFM3-1.7B: the 51 `seed` plus the 153 held-out `test` questions of
+# hf-hub-questions, 2 episodes per question, scored by mean per-question pass rate with bootstrap CIs and paired tests
+# (analyze_repeated.py). Settings of `run-repeated-judged.toml` (600 s, 20 tool calls, Gemini judge, `pi@1.6.0`, 8
+# concurrent episodes) on the LFM3 profile's own GPU (one L4, vLLM 0.34.0), for the consolidated results (docs/RESULTS.md).
+#
+# - base-think: LFM3-1.7B, thinking on.
+# - recipe-a: recipe (a) on the factual GLM-5.3 CLI traces (`run-lfm3-think.toml`).
+#
+#   distill run examples/hf-hub-qa/run-repeated-judged-lfm3.toml --dry-run
+task = "judged.py"
+teacher = "glm-5.3"
+student = "lfm3-1.7b"
+harness = "pi@1.6.0"
+name = "lfm3-17b-think-hf-hub-qa-judged-repeated-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-lfm3-6b0a9eca04b0c6fbf2d136bd"  # Hub QA · LFM3 (family)
+raw_logs = false
+
+[eval]
+splits = ["seed", "test"]
+limit = 153  # every row of both splits (seed has 51)
+attempts = 2
+concurrency = 8
+timeout = 600
+max_tool_calls = 20
+job_timeout = "180m"
+
+[eval.models]
+base-think = "LiquidAI/LFM3-1.7B"
+recipe-a = "LiquidAI/LFM3-1.7B+agent-distillation-hf/lfm3-17b-think-sft-hf-hub-qa-v2-glm-53-pi-160-lora"
+
+[budget]
+traces_usd = 0
+judge_usd = 24  # a cap, split over 4 jobs ($6 each: a test job judges up to 306 episodes at ~$0.017); ~$12 expected
+gpu_usd = 10  # 4 jobs x 180 min on one L4 ($0.80/h) worst case; expected ~$5

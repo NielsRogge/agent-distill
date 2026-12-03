@@ -10,6 +10,10 @@ detects at 80% power from the observed spread of per-question differences, here 
 
     uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py \
         --dataset agent-distillation-hf/<eval dataset> --labels f2 mixed-397b recipe-a --splits seed test
+
+A label written `label@org/dataset` is read from that eval dataset instead of `--dataset`, so models evaluated in
+different runs (e.g. another student family) can be compared on the same questions; it keeps its full name in the
+report.
 """
 
 from __future__ import annotations
@@ -62,6 +66,7 @@ def compare(a: dict[str, float], b: dict[str, float], seed_questions: int) -> di
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset", required=True, help="eval dataset with episodes/<label>/<split>.jsonl")
+    # a label may be `label@org/dataset` to read it from another eval dataset
     parser.add_argument("--labels", nargs="+", required=True)
     parser.add_argument("--splits", nargs="+", default=["seed", "test"])
     parser.add_argument("--attempts", type=int, default=0, help="use the first N attempts per question (0: all)")
@@ -78,7 +83,8 @@ def main() -> None:
         disagree = 0
         multi = 0
         for split in args.splits:
-            records = load(args.dataset, label, split, args.local)
+            name, _, dataset = label.partition("@")
+            records = load(dataset or args.dataset, name, split, None if dataset else args.local)
             split_rates = pass_rates(records, attempts=args.attempts or None)
             split_first = pass_rates(records, attempts=1)
             rates.setdefault(split, {})[label] = {f"{split}/{k}": v for k, v in split_rates.items()}

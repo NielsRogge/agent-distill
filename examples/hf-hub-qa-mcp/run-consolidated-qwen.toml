@@ -1,0 +1,37 @@
+# Consolidated MCP factual evaluation (docs/RESULTS.md): all 377 test questions of hf-hub-facts-v2, 1 attempt, on
+# the live HF MCP server of the day (`allow_mcp_drift`: records keep the live server version and tool digest next to
+# the 0.4.39 snapshot), so every model in the consolidated table is scored on the same server version.
+# Qwen3.5-4B thinking: base and recipe (a) (`run-think.toml`'s adapter), on one A100 (same vLLM 0.34.0).
+#
+#   distill run examples/hf-hub-qa-mcp/run-consolidated-qwen.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-hf-hub-qa-mcp-consolidated-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["test"]
+limit = 377
+concurrency = 4  # anonymous MCP rate limits
+timeout = 300
+max_tool_calls = 15
+flavor = "a100-large"
+job_timeout = "150m"
+allow_mcp_drift = true
+
+[eval.models]
+base-think = "Qwen/Qwen3.5-4B"
+recipe-a = "Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-think-cfx-a-hf-hub-qa-mcp-v2-glm-53-pi-160-lora"
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 14  # 2 jobs x 150 min on one A100 worst case

@@ -1,0 +1,34 @@
+# Consolidated MCP factual evaluation (docs/RESULTS.md): all 377 test questions of hf-hub-facts-v2, 1 attempt, on
+# the live HF MCP server of the day (`allow_mcp_drift`: records keep the live server version and tool digest next to
+# the 0.4.39 snapshot), so every model in the consolidated table is scored on the same server version.
+# LFM3-1.7B recipe (a) (`run-lfm3-think.toml`'s MCP adapter), on one L4.
+#
+#   distill run examples/hf-hub-qa-mcp/run-consolidated-lfm3.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "lfm3-1.7b"
+harness = "pi@1.6.0"
+name = "lfm3-17b-think-hf-hub-qa-mcp-consolidated-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-lfm3-6b0a9eca04b0c6fbf2d136bd"  # Hub QA · LFM3 (family)
+raw_logs = false
+
+[eval]
+splits = ["test"]
+limit = 377
+concurrency = 4
+timeout = 300
+max_tool_calls = 15
+allow_mcp_drift = true
+
+[eval.models]
+recipe-a = "LiquidAI/LFM3-1.7B+agent-distillation-hf/lfm3-17b-think-sft-hf-hub-qa-mcp-v2-glm-53-pi-160-lora"
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 3
