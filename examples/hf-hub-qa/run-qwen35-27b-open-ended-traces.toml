@@ -1,0 +1,30 @@
+# Collect accepted Qwen3.5-27B traces (Inference Providers, DeepInfra; thinking on with the model card's sampling) on
+# the 240 open-ended Hub training questions (`open_ended.py`, `agent-distillation-hf/hf-hub-questions-train`), strictly
+# disjoint from the judged `seed` and `test` questions. Identical to `run-qwen35-397b-open-ended-traces.toml` (#42)
+# except for the teacher: same rubrics (including the Gemini 4 Hydrogen judge), limits and attempts. Feeds
+# `rewrite_grounded_traces.py` and `run-think-mixed-grounded-27b.toml` (F2's recipe with these traces).
+#
+#   distill run examples/hf-hub-qa/run-qwen35-27b-open-ended-traces.toml --dry-run
+task = "open_ended.py"
+teacher = "qwen3.5-27b"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-27b-hf-hub-qa-open-ended-pi-160"
+stages = ["traces"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[traces]
+split = "train"
+limit = 240
+attempts = 2
+shards = 2  # 120 questions per shard (cpu-xl via the teacher profile: whole-repo downloads overflow 50 GB)
+
+[budget]
+traces_usd = 8  # ~270 episodes; the 27B is cheaper per token than the 397B ($0.26/$2.60 vs $0.45/$3.00 per 1M)
+judge_usd = 6   # ~270 Gemini 4 Hydrogen calls (~$4.6 at the $0.017 per call measured on 2026-12-02; $3/shard cap)
+gpu_usd = 0
