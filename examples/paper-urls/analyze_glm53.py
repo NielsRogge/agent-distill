@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 from typing import Any
 
 from agent_distill.records import mcnemar_exact
@@ -48,6 +49,41 @@ def per_paper(record: dict[str, Any]) -> tuple[float, float]:
     )
 
 
+def unquote_rescored(records: dict[str, dict[str, Any]], dataset: str, split: str) -> dict[str, dict[str, Any]]:
+    """Diagnostic only (never the headline number): rescore answers the strict schema rejected because a URL was
+    wrapped in quotes (`'"https://..."'`, GLM-5.3's habit in OpenCode 1.2.4's structured output), with the quotes
+    stripped, through the task's own field verifier. Other records are returned unchanged."""
+    from datasets import load_dataset
+    from pydantic import ValidationError
+
+    from agent_distill.task import task_module
+
+    here = Path(__file__).parent
+    rubrics, schema = task_module(here, "rubrics"), task_module(here, "schema")
+    rows = {str(row["paper_id"]): row for row in load_dataset(dataset, split=split)}
+    out = {}
+    for key, record in records.items():
+        if "string_pattern_mismatch" not in str(record.get("answer_error")):
+            out[key] = record
+            continue
+        calls = [call for m in record.get("messages") or [] for call in m.get("tool_calls") or []
+                 if call.get("function", {}).get("name") == "StructuredOutput"]  # fmt: skip
+        try:
+            raw = json.loads(calls[-1]["function"]["arguments"])
+            for field in ("github_url", "project_page_url"):
+                if isinstance(raw.get(field), str):
+                    raw[field] = raw[field].strip().strip('"').strip("'")
+            answer = schema.URLFindings.model_validate(raw)
+        except (IndexError, KeyError, json.JSONDecodeError, ValidationError):
+            out[key] = record
+            continue
+        fields = rubrics.verify_fields(rows[str(record["row_id"])], answer)
+        metrics = {f"url_correctness/{f}_correct": float(v) for f, v in fields.items() if v is not None}
+        metrics |= {f"url_correctness/{f}_scored": 1.0 for f, v in fields.items() if v is not None}
+        out[key] = {**record, "metrics": metrics, "unquoted": True}
+    return out
+
+
 def describe(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
     correct = {row: per_paper(r)[0] for row, r in records.items()}
     scored = sum(per_paper(r)[1] for r in records.values())
@@ -65,6 +101,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sources", nargs="+", help="NAME=REPO:LABEL")
     parser.add_argument("--pairs", nargs="*", default=[], help="A:B pairs to test (A minus B)")
+    parser.add_argument(
+        "--unquote",
+        nargs="*",
+        default=[],
+        metavar="NAME=DATASET",
+        help="Also report NAME rescored with quoted URLs unquoted (diagnostic), as NAME-unquoted",
+    )
     parser.add_argument("--splits", nargs="+", default=["test", "validation"], help="e.g. test_hard (v2 runs)")
     args = parser.parse_args()
     splits = tuple(args.splits)
@@ -76,6 +119,11 @@ def main() -> None:
         data[name] = {split: load(repo, label, split) for split in splits}
         pooled = {f"{split}/{row}": r for split in splits for row, r in data[name][split].items()}
         data[name]["pooled"] = pooled
+    for item in args.unquote:
+        name, _, dataset = item.partition("=")
+        data[f"{name}-unquoted"] = {split: unquote_rescored(data[name][split], dataset, split) for split in splits}
+        data[f"{name}-unquoted"]["pooled"] = {f"{split}/{row}": r for split in splits
+                                              for row, r in data[f"{name}-unquoted"][split].items()}  # fmt: skip
     print("| Model | Split | Papers | Fields | Field accuracy (95% CI) | Exact | Passed | Tool calls | Leaks |")
     print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
     for name, splits in data.items():

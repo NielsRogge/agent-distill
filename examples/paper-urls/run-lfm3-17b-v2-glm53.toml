@@ -26,6 +26,11 @@ namespace = "agent-distillation-hf"
 bill_to = "huggingface"
 collection = "agent-distillation-hf/url-extraction-lfm3-6b12e0a720b3495ae8bed7c8"  # URL extraction · LFM3 (family)
 
+[sft]
+# 1,271 traces = 599 KL-replay updates (8 passes): one L4 ran ~2 min per update (~20 h), so SFT runs on an H200.
+flavor = "h200"
+timeout = "6h"
+
 [probe]
 sample = 600
 
@@ -41,4 +46,4 @@ max_tool_calls = 15
 variants = ["base", "sft"]
 
 [budget]
-gpu_usd = 25  # per stage, worst case: SFT 10 h on one L4 ($0.80/h), eval and probe jobs on L4
+gpu_usd = 30  # per stage, worst case: SFT 6 h on one H200 ($5/h); eval and probe jobs on L4
