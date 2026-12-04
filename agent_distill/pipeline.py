@@ -367,6 +367,9 @@ def served_job(
     full = [*common_args(run), "--student", jobs.q(run.config.student), "--model", jobs.q(model),
             *image_vllm(student), *vllm_override(run), *args, *output_args(run, "eval"),
             *judge_args(run)]  # fmt: skip
+    leak_rate = run.config.eval.max_reasoning_leak_rate
+    if leak_rate is not None:  # eval and probe jobs alike: both serve the student the same way
+        full += ["--max-reasoning-leak-rate", str(leak_rate)]
     if adapter:
         full += ["--adapter", jobs.q(adapter), "--adapter-label", jobs.q(label), "--adapter-only"]
     else:

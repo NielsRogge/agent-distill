@@ -361,6 +361,10 @@ class EvalSettings:
     # AGENT_DISTILL_ALLOW_MCP_DRIFT=1 in the eval jobs; each record keeps both digests and the live server version).
     # For a drift the model cannot see (e.g. an `outputSchema` change); refresh the snapshot otherwise.
     allow_mcp_drift: bool = False
+    # The eval and probe jobs' `--max-reasoning-leak-rate` (None: the stage default, 20%; negative: never stop, only
+    # mark and count). Only for a student served the way a reference result was, reasoning in its visible content
+    # included (e.g. `qwen3.5-4b`, thinking on without a reasoning parser, as url-extraction served Qwen3.5-4B).
+    max_reasoning_leak_rate: float | None = None
 
 
 @dataclass

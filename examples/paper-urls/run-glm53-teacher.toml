@@ -1,0 +1,35 @@
+# GLM-5.3 teacher in OpenCode 1.2.4 (the harness of every published url-extraction result): one trace set on the train
+# split, shared by the Qwen3.5-4B (run-qwen35-4b-glm53.toml) and LFM3-1.7B (run-lfm3-17b-glm53.toml) students, and the
+# teacher's evaluation on test + validation under the students' settings (180 s, 15 tool calls, first 50 fully
+# scoreable rows of each split: 42 test and 50 validation papers, 184 fields, as url-extraction's tables).
+#
+# Traces: one attempt per train row with a verified requested field (1,732 rows, url-extraction's --accept-partial),
+# 20 tool calls (url-extraction's trace limit); GLM-5.2 gave 873 accepted traces this way.
+#
+#   distill run examples/paper-urls/run-glm53-teacher.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "qwen3.5-4b"  # required by the config; this run trains and serves no student
+harness = "opencode@1.2.4"
+name = "paper-urls-glm-53-opencode-124"
+stages = ["traces", "eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"
+collection = "agent-distillation-hf/url-extraction-6b0a9eccda28faaa08678ddb"  # URL extraction (use case): shared traces
+
+[traces]
+attempts = 1
+
+[eval]
+splits = ["test", "validation"]
+limit = 50
+concurrency = 8
+timeout = 180
+max_tool_calls = 15
+variants = ["teacher"]
+
+[budget]
+traces_usd = 100  # GLM-5.2 cost ~$0.03 per paper: ~$55 for 1,732 rows; the stage stops at the cap
+gpu_usd = 10  # CPU jobs only

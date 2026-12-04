@@ -94,6 +94,35 @@ def test_eval_jobs_dry_run():
     assert "HF_TOKEN" not in command  # the token is a job secret, never in the command
 
 
+def test_eval_leak_rate_reaches_eval_and_probe_jobs():
+    # `[eval] max_reasoning_leak_rate`: unset keeps the stage default; set, every served job (eval and probe) gets it.
+    assert all("--max-reasoning-leak-rate" not in job.command for job in pipeline.eval_jobs(make_run(), "R"))
+    run = make_run(**{"eval.max_reasoning_leak_rate": -1})
+    served = [*pipeline.eval_jobs(run, "R"), *pipeline.probe_jobs(run, "R")]
+    assert served and all("--max-reasoning-leak-rate -1" in job.command for job in served)
+    from agent_distill.stages.eval import parse_args
+
+    assert (
+        parse_args(
+            [
+                "--task",
+                "t",
+                "--harness",
+                "h",
+                "--student",
+                "s",
+                "--model",
+                "m",
+                "--split",
+                "test",
+                "--max-reasoning-leak-rate",
+                "-1",
+            ]
+        ).max_reasoning_leak_rate
+        == -1
+    )
+
+
 def test_eval_attempts_repeat_every_row():
     # `[eval] attempts`: K independent episodes per row for students and the teacher baseline, with the
     # time estimate scaled by K (the budget guard prices it).
