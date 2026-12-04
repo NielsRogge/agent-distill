@@ -794,6 +794,103 @@ Artifacts (public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/age
 [CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-eval),
 [open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-judged-repeated-pi-160-eval). <!-- pragma: allowlist secret -->
 
+### On-policy distillation from Qwen3.5-27B (`run-opd-27b.toml`, `stages.opd`)
+
+The 27B-trace student above (#44) trained further on its own episodes, with Qwen3.5-27B scoring every token
+(on-policy distillation, DESIGN.md §7).
+- **Rollouts:** the student plays in `pi@1.6.0`. Half are factual training rows (`task.py`) and half the 240
+  open-ended training questions (`open_ended.py`), each with its evaluation's limits.
+- **Scoring:** the teacher runs locally on a second H200 (same tokenizer, vLLM 0.34.0) and scores every token the
+  student wrote.
+- **Loss:** a PPO-clipped reverse KL on actions and final answers only, with reasoning and tool output masked.
+- **Anchor:** a KL term to the starting adapter on the shared out-of-domain replay pool.
+- **Schedule:** 8 rounds of 64 episodes, 2 updates per round, lr `1e-5`, in one job on 2x H200 (about 2 h).
+
+| Round | Reverse KL / token (actions) | (reasoning, not trained) | Factual passed | Open-ended passed | `read_skill` (factual / open-ended) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.230 | 0.262 | 31/32 | 16/32 | 18 / 18 |
+| 4 | 0.161 | 0.214 | 32/32 | 20/32 | 2 / 6 |
+| 7 | 0.121 | 0.173 | 32/32 | 23/32 | 0 / 0 |
+| 8 | 0.130 | 0.173 | 31/32 | 18/32 | 0 / 2 |
+
+Training diagnostics:
+- **Teacher agreement:** the teacher's top-1 token matched the student's 89-91% of the time.
+- **Importance ratio:** about 1.00, so the rollouts stayed on-policy.
+- **Re-render check:** the chat-template re-render of every call matched the engine's tokens (58/58 in the smoke).
+- **Drift:** held-out drift against the start reached `7.2e-4` nats/token; against base it is `2.82e-3`
+  (start: `2.61e-3`).
+- **Reasoning KL:** it fell from 0.262 to 0.173 although reasoning tokens were never trained.
+
+**Open-ended results** (the `run-repeated-judged.toml` setup: seed 51 + test 153, 2 episodes per question, 600 s,
+20 calls, Gemini judge, `pi@1.6.0`, vLLM 0.34.0).
+- **Same day:** both models ran on 2026-12-04.
+- **Judge cap:** the two test-split jobs stopped at their $4 judge caps and were resumed. The 29 episodes judged
+  during the overrun (15 OPD, 14 start) have no `answer_quality` score in the published records. They were re-judged
+  locally with the same judge and rubrics (`distill rescore`) before the analysis.
+
+Mean per-question pass rate, 95% bootstrap CI:
+
+| Model | Seed (51) | Test (153) | All (204) | Calls mean (med) | Call-limit fails | `read_skill` | `hf_errors` | Think words / turn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **OPD student** | 0.794 [0.71, 0.87] | **0.801** [0.75, 0.85] | **0.799 (163)** [0.75, 0.84] | **4.5 (3)** | **12 / 408** | 1 / 408 | 0.46 | 38 |
+| #44 start | **0.833** [0.75, 0.91] | 0.755 [0.70, 0.81] | 0.775 (158) [0.73, 0.82] | 6.1 (4) | 19 / 408 | 234 / 408 | 0.37 | 41 |
+
+Paired comparisons, OPD vs start: difference in questions, 95% CI of the per-question difference, questions won /
+lost, and `p` from the sign-flip permutation test.
+
+| | Seed (51) | Test (153) | All (204) |
+| --- | --- | --- | --- |
+| All episodes | -2.0 [-0.14, +0.05], 8 / 10, p = 0.55 | +7.0 [-0.01, +0.10], 36 / 21, p = 0.13 | +5.0 [-0.02, +0.07], 44 / 31, p = 0.36 |
+| Attempt 1 | -5 [-0.22, +0.02], 2 / 7, p = 0.18 | +9 [-0.01, +0.14], 22 / 13, p = 0.18 | +4 [-0.04, +0.08], 24 / 20, p = 0.65 |
+
+This setup can detect a difference of about 14 questions (0.067) over all 204. Agent noise (the share of questions
+whose two episodes disagree) is 23% for OPD and 28% for the start. Timeouts: 3 (OPD) and 7 (start).
+
+**Factual CLI (377, 1 episode, H200, same day):**
+
+| Model | Passed | Calls mean (med) | Call-limit fails | `read_skill` | `hf_errors` | Think words / turn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **OPD student** | **367/377** | 3.67 (3) | 1 | 1/377 | 1.25 | 42 |
+| #44 start | 364/377 | **3.20 (3)** | 2 | 221/377 | 0.15 | 56 |
+
+Exact McNemar, OPD only / start only: 7 / 4, p = 0.55.
+
+**Reading.**
+- **No significant gain:** OPD is 5 questions ahead on 204 open-ended questions (0.799 vs 0.775, p = 0.36) and 3 ahead
+  of 377 on factual CLI (p = 0.55). Both differences are below what the setups can detect. The held-out test split
+  leans towards OPD (+7, 36 / 21, sign test p = 0.063) and the seed split the other way (-2), so the direction is not
+  settled.
+- **Fewer calls on open-ended questions:**
+  - OPD uses 4.5 calls per episode against 6.1 (median 3 against 4).
+  - It hits the 20-call limit less often (12 against 19 of 408) and times out less (3 against 7).
+  - Its two attempts at a question agree more often.
+- **The student stopped reading the skill:**
+  - Skill reads fell from 57% of episodes to 0.2%, already visible in training by round 5.
+  - Without the skill, the first factual call is often an invented `hf model info …`. The CLI rejects it ("No such
+    command 'model'. Did you mean 'models'?") and the student retries with `hf models info`, which costs half a call
+    per factual episode (3.67 against 3.20) but no passes.
+  - A likely cause: the 27B teacher scores each token without having read the skill, so the one-step skill read is a
+    low-probability action under the teacher.
+  - A teacher prompted with SKILL.md, or a rubric reward on top of the KL, would be the next thing to try.
+- **Thinking got shorter:** thinking words per turn fell from 56 to 42 (factual) and from 41 to 38 (open-ended),
+  following the teacher although reasoning tokens were masked.
+- **Out-of-domain drift is small:** the anchor kept drift against the start at `7.2e-4` nats/token.
+
+Spend: about $70 of the $110 cap.
+- Smoke: about $2.5 (2x H200).
+- OPD training: about $20.5 (2x H200, 2 h), plus about $4 judge for the logged reward.
+- CLI eval: about $11.7 (2x 70 min on one H200).
+- Open-ended eval: about $12.1 on one A100 (4 jobs, then 2 resumed test-split jobs), plus about $17 judge
+  (including the local re-judging).
+
+Artifacts:
+- [OPD LoRA adapter](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-pi-160-opd-lora)
+  (public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08)).
+- Still private, awaiting the credential scan and `publish`:
+  - rollouts (`…-pi-160-opd-rollouts`);
+  - CLI eval (`…-pi-160-eval`);
+  - open-ended eval (`…-judged-repeated-pi-160-eval`).
+
 ## Running it
 
 ```bash
@@ -890,6 +987,13 @@ uv run --extra hub python examples/hf-hub-qa/rewrite_grounded_traces.py --dry-ru
   --output-repo agent-distillation-hf/qwen35-27b-hf-hub-qa-open-ended-grounded-pi-160-traces
 uv run distill run examples/hf-hub-qa/run-think-mixed-grounded-27b.toml --dry-run
 uv run distill run examples/hf-hub-qa/run-repeated-judged-27b.toml --dry-run
+
+# On-policy distillation of #44 from Qwen3.5-27B (2x H200), then the behaviour and paired analyses
+uv run distill run examples/hf-hub-qa/run-opd-27b.toml --dry-run
+uv run --extra hub python examples/hf-hub-qa/analyze_opd.py \
+  --dataset agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-pi-160-eval --splits test --limit 15
+uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py --labels opd start44 \
+  --dataset agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-judged-repeated-pi-160-eval
 
 # Secondary judged evaluation (teacher pilot / student eval)
 uv run distill run examples/hf-hub-qa/run-judged-pilot.toml --dry-run
