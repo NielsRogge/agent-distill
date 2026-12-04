@@ -1,6 +1,7 @@
-# The untrained Qwen3.5-4B on the open-ended judged questions through the 3-tool HF MCP server, on the reliable setup of
-# the CLI's `examples/hf-hub-qa/run-repeated-judged.toml` (#43): the 51 `seed` plus the 153 held-out `test` questions
-# (the same `agent-distillation-hf/hf-hub-questions` dataset as the CLI twin), 2 episodes per question, 600 s,
+# The untrained Qwen3.5-4B on the open-ended judged questions through the HF MCP server 0.5.x (`judged_v05.py`: `hf_fs`
+# with search, `hub_repo_details`; the 3-tool server 0.4.39 of `judged.py` lost `hub_repo_search` on 2026-12-04), on the
+# reliable setup of the CLI's `examples/hf-hub-qa/run-repeated-judged.toml` (#43): the 51 `seed` plus the 153 held-out
+# `test` questions (the same `agent-distillation-hf/hf-hub-questions` dataset as the CLI twin), 2 episodes per question, 600 s,
 # 20 tool calls, the Gemini judge (`judged_rubrics.py`, parity with the CLI rubrics), `pi@1.6.0`, vLLM 0.34.0, one A100.
 # Served exactly as the trained students (profile `qwen3.5-4b-think`), with no adapter. Twin of the CLI's
 # `examples/hf-hub-qa/run-repeated-judged-base.toml`. 4 concurrent episodes instead of 8: anonymous MCP rate limits.
@@ -8,11 +9,11 @@
 #   distill run examples/hf-hub-qa-mcp/run-repeated-judged-base.toml --dry-run
 #   uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py \
 #       --dataset agent-distillation-hf/<eval dataset> --labels base --splits seed test
-task = "judged.py"
+task = "judged_v05.py"
 teacher = "glm-5.3"
 student = "qwen3.5-4b-think"
 harness = "pi@1.6.0"
-name = "qwen35-4b-think-base-hf-hub-qa-mcp-judged-repeated-pi-160"
+name = "qwen35-4b-think-base-hf-hub-qa-mcp-v05-judged-repeated-pi-160"
 stages = ["eval"]
 
 [hub]
