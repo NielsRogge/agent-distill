@@ -36,7 +36,7 @@ from agent_distill.config import BUILTIN_PROFILES, UV_IMAGE, RunConfig, load_pro
 from agent_distill.mcp import ALLOW_DRIFT_ENV
 from agent_distill.task import Task, load_task
 
-STAGES = ("traces", "annotate", "replay", "sft", "merge", "probe", "grpo", "eval", "publish")
+STAGES = ("traces", "annotate", "replay", "sft", "merge", "probe", "grpo", "opd", "eval", "publish")
 # Stages that only redo part of another one (not in a run's default list): `grpo-merge` reruns GRPO's merge.
 PARTIAL_STAGES = ("grpo-merge",)
 IMPLEMENTED = STAGES + PARTIAL_STAGES
@@ -227,6 +227,18 @@ GRPO_DEPS = [
     "requests",
     "safetensors>=0.4.0",
 ]
+# The OPD trainer's stack: SFT's (the starting adapters were saved by it, so the trainer loads them as SFT wrote them)
+# plus OpenEnv's capture proxy. vLLM runs from its own `uvx` environment (it pins another `mcp` major than OpenEnv).
+OPD_DEPS = [
+    "accelerate==1.14.0",
+    "datasets>=4.0.0",
+    "peft==0.20.0",
+    "torch>=2.7.0",
+    "transformers==5.14.1",
+    "flash-linear-attention==0.6.0",
+    "openenv==0.14.0",
+    "safetensors>=0.4.0",
+]
 # url-extraction's GRPO recipe (student profiles append their own arguments; the last occurrence of a flag wins).
 GRPO_RECIPE = [
     "--num-generations",
@@ -287,6 +299,7 @@ def eval_models(run: Run) -> dict[str, str]:
         "base": student.model,
         "sft": f"{student.model}+{run.repo('lora')}",
         "grpo": f"{run.repo('sft-merged')}+{run.repo('grpo-lora')}",
+        "opd": f"{student.model}+{run.repo('opd-lora')}",
     }
     return {variant: known[variant] for variant in settings.variants if variant in known}
 
@@ -736,6 +749,79 @@ def grpo_jobs(run: Run, rev: str) -> list[jobs.Job]:
     ]
 
 
+def opd_task_files(run: Run) -> list[str]:
+    """The OPD prompt tasks as jobs see them (files in the staged task folder)."""
+    names = run.config.opd.tasks
+    if not names:
+        return [job_task(run)]
+    folder = run.config.path(run.config.task)
+    folder = folder if folder.is_dir() else folder.parent
+    for name in names:
+        if not (folder / name).is_file():
+            raise SystemExit(f"[opd] tasks: {name} is not a file of the task folder {folder}")
+    return [f"/work/task/{name}" for name in names]
+
+
+def opd_jobs(run: Run, rev: str) -> list[jobs.Job]:
+    """On-policy distillation (`stages.opd`) from a LoRA adapter, scored by a teacher with the student's tokenizer
+    served next to it (two GPUs: the teacher; the trainer and the student's vLLM)."""
+    student = student_profile(run)
+    settings = run.config.opd
+    if student.serve.vllm == "image":
+        raise SystemExit(
+            "the opd stage serves the student with `uvx vllm==<pin>`; image-vLLM students are not supported"
+        )
+    teacher_model = settings.teacher_model or teacher_profile(run).model
+    tasks = opd_task_files(run)
+    args = [
+        *[arg for path in tasks for arg in ("--task", jobs.q(path))],
+        *[arg for share in settings.shares for arg in ("--task-share", str(share))],
+        "--harness",
+        jobs.q(harness_id(run)),
+        "--profiles",
+        "/work/profiles",
+        "--cache",
+        "/work/cache",
+        "--student",
+        jobs.q(run.config.student),
+        "--start-adapter",
+        jobs.q(settings.start or run.repo("lora")),
+        "--teacher-model",
+        jobs.q(teacher_model),
+        "--vllm-version",
+        jobs.q(student.serve.vllm_version),
+        "--hub-model-id",
+        jobs.q(run.repo("opd-lora")),
+        "--rollouts-repo",
+        jobs.q(run.repo("opd-rollouts")),
+        *model_collection_args(run, "opd-lora"),
+        *vllm_override(run),
+        *judge_args(run),
+    ]
+    if run.config.sft.replay if run.config.sft.replay is not None else student.sft.replay:
+        args += ["--replay-repo", jobs.q(run.repo("replay"))]
+    args += [*[jobs.q(a) for a in settings.args], "--launch"]
+    command = "\n".join(
+        [
+            jobs.prelude(run.repo("code"), rev, run.task.job_setup, run.task.commands),
+            jobs.python_module("agent_distill.stages.opd", args, deps=settings.deps or OPD_DEPS),
+            "echo OPD_DONE",
+        ]
+    )
+    return [
+        jobs.Job(
+            "opd",
+            f"{run.name}-opd"[:90],
+            student.sft.image,
+            settings.flavor,
+            settings.timeout,
+            command,
+            expected_minutes=jobs.timeout_minutes(settings.timeout) * 0.8,
+            secret_envs=judge_secrets(run),
+        )
+    ]
+
+
 def grpo_merge_jobs(run: Run, rev: str) -> list[jobs.Job]:
     return merge_jobs(run, rev, "grpo-lora", "grpo-merged", base=run.repo("sft-merged"))
 
@@ -806,6 +892,8 @@ def artifacts(run: Run) -> list[tuple[str, str, str]]:
         (run.repo("sft-merged"), "model", f"{prefix}: student SFT merged checkpoint"),
         (run.repo("grpo-lora"), "model", f"{prefix}: student GRPO LoRA adapter (from the SFT merge)"),
         (run.repo("grpo-merged"), "model", f"{prefix}: student SFT + GRPO merged checkpoint"),
+        (run.repo("opd-lora"), "model", f"{prefix}: student OPD LoRA adapter (on-policy distillation)"),
+        (run.repo("opd-rollouts"), "dataset", f"{prefix}: the student's on-policy distillation rollouts"),
         (run.repo("eval"), "dataset", f"{prefix}: evaluation episodes (and the difficulty probe)"),
         (
             run.repo("summaries"),
@@ -897,7 +985,12 @@ def publish(run: Run, *, dry_run: bool) -> None:
 
 # Stages whose jobs upload episodes: (episode dataset, its always-private raw-log sibling). The probe writes its
 # attempts and `difficulty/` into the eval dataset.
-EPISODE_REPOS = {"traces": ("traces", "raw"), "probe": ("eval", "eval-raw"), "eval": ("eval", "eval-raw")}
+EPISODE_REPOS = {
+    "traces": ("traces", "raw"),
+    "probe": ("eval", "eval-raw"),
+    "opd": ("opd-rollouts", "opd-rollouts-raw"),
+    "eval": ("eval", "eval-raw"),
+}
 
 
 def episode_datasets(run: Run, stages: list[str]) -> list[tuple[str, str]]:
@@ -1022,7 +1115,8 @@ def stage_waves(stage: str, run: Run, rev: str) -> list[list[jobs.Job]]:
     if stage == "grpo":
         return [grpo_jobs(run, rev), grpo_merge_jobs(run, rev)]
     builders = {"traces": trace_jobs, "annotate": annotate_jobs, "replay": replay_jobs, "sft": sft_jobs,
-                "merge": merge_jobs, "probe": probe_jobs, "eval": eval_jobs, "grpo-merge": grpo_merge_jobs}  # fmt: skip
+                "merge": merge_jobs, "probe": probe_jobs, "opd": opd_jobs, "eval": eval_jobs,
+                "grpo-merge": grpo_merge_jobs}  # fmt: skip
     return [builders[stage](run, rev)]
 
 

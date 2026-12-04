@@ -408,6 +408,21 @@ class GRPORun:
 
 
 @dataclass
+class OPDRun:
+    """On-policy distillation (`stages.opd`): the student plays in the harness, a same-tokenizer teacher scores its
+    tokens. Every list or value here can be overridden by `args` (passed last)."""
+
+    start: str = ""  # the starting LoRA adapter (default: the run's own `lora` repo)
+    teacher_model: str = ""  # the teacher served locally (default: the run's teacher profile's `model`)
+    tasks: list[str] = field(default_factory=list)  # task files whose train rows prompt rollouts (default: the run's)
+    shares: list[float] = field(default_factory=list)  # share of each round's episodes per task (default: even)
+    flavor: str = "h200x2"  # GPU 0: the teacher's vLLM; GPU 1: the trainer and the student's vLLM
+    timeout: str = "6h"
+    deps: list[str] = field(default_factory=list)  # default: pipeline.OPD_DEPS
+    args: list[str] = field(default_factory=list)
+
+
+@dataclass
 class ProbeRun:
     split: str = "train"
     sample: int | None = None  # default: the student profile's [probe] values
@@ -440,6 +455,7 @@ class RunConfig:
     replay: ReplayRun = field(default_factory=ReplayRun)
     probe: ProbeRun = field(default_factory=ProbeRun)
     grpo: GRPORun = field(default_factory=GRPORun)
+    opd: OPDRun = field(default_factory=OPDRun)
     budget: Budget = field(default_factory=Budget)
     repos: dict[str, str] = field(default_factory=dict)  # override any artifact repo by suffix: {"eval": "..."}
     # Serve even when a job's vLLM is not its profile's `[serve] vllm_version` (`distill run --allow-vllm-mismatch`):
