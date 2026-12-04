@@ -23,10 +23,14 @@ from typing import Any
 from agent_distill.stats import _binomial_two_sided
 
 
-def load(dataset: str, label: str, split: str) -> list[dict[str, Any]]:
-    from huggingface_hub import hf_hub_download
+def load(dataset: str, label: str, split: str, local: Path | None = None) -> list[dict[str, Any]]:
+    name = f"episodes/{label}/{split}.jsonl"
+    if local:
+        path = local / name
+    else:
+        from huggingface_hub import hf_hub_download
 
-    path = Path(hf_hub_download(dataset, f"episodes/{label}/{split}.jsonl", repo_type="dataset"))
+        path = Path(hf_hub_download(dataset, name, repo_type="dataset"))
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
@@ -78,9 +82,10 @@ def main() -> None:
     parser.add_argument("--labels", nargs="+", default=["opd", "start44"])
     parser.add_argument("--splits", nargs="+", default=["test"])
     parser.add_argument("--limit", type=int, default=15, help="the episodes' tool-call limit")
+    parser.add_argument("--local", type=Path, help="read episodes from this folder instead of the Hub")
     args = parser.parse_args()
     report: dict[str, Any] = {}
-    data = {(label, split): first_records(load(args.dataset, label, split)) for label in args.labels
+    data = {(label, split): first_records(load(args.dataset, label, split, args.local)) for label in args.labels
             for split in args.splits}  # fmt: skip
     for label in args.labels:
         merged = [r for split in args.splits for r in data[(label, split)]]
