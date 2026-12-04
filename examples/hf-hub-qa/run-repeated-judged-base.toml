@@ -1,0 +1,39 @@
+# The untrained Qwen3.5-4B "before" on the reliable open-ended setup of `run-repeated-judged.toml` (#43): the 51 `seed`
+# plus the 153 held-out `test` questions, 2 episodes per question, 600 s, 20 tool calls, the Gemini judge, `pi@1.6.0`,
+# vLLM 0.34.0, one A100. Served exactly as the trained students (profile `qwen3.5-4b-think`: thinking on, `qwen3`
+# reasoning parser, the same decoding), with no adapter. The teacher's run is `run-repeated-judged-teacher-27b.toml`.
+# Compare with
+#   uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py --local <folder with the datasets' episodes/> \
+#       --labels mixed-27b base teacher --splits seed test
+#
+#   distill run examples/hf-hub-qa/run-repeated-judged-base.toml --dry-run
+task = "judged.py"
+teacher = "glm-5.3"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-base-hf-hub-qa-judged-repeated-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["seed", "test"]
+limit = 153  # every row of both splits (seed has 51)
+attempts = 2
+concurrency = 8
+timeout = 600
+max_tool_calls = 20
+flavor = "a100-large"
+job_timeout = "180m"  # the base hits the call limit more often than the students (longer episodes)
+
+[eval.models]
+base = "Qwen/Qwen3.5-4B"
+
+[budget]
+traces_usd = 0
+judge_usd = 12  # a cap split over the 2 jobs; expected ~$7 (~408 judged episodes at ~$0.017)
+gpu_usd = 15    # worst-case check: 2 jobs x 180 min on one A100 ($2.50/h); expected ~$7
