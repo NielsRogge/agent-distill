@@ -42,6 +42,7 @@ import urllib.request
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -205,16 +206,72 @@ def parse_prompt_logprobs(
     return actual, top
 
 
-def score_chain(client: Any, url: str, model: str, chain: Chain, top_k: int) -> None:
-    """Fill the chain's teacher fields from one prompt-logprobs request."""
-    response = client.post(f"{url}/v1/completions", json=teacher_request(model, chain.ids, top_k), timeout=1800)
+@dataclass(frozen=True)
+class TeacherContext:
+    """Text only the teacher sees (e.g. the hf-cli SKILL.md), as token ids spliced into the chain's system message.
+
+    The student never sees it: its ids, positions and behaviour logprobs stay the engine's. The teacher scores the
+    spliced copy, and every scored position after the splice is read `len(ids)` places later."""
+
+    ids: tuple[int, ...]
+    system_prefix: tuple[int, ...]  # the tokens a chain must start with, e.g. `<|im_start|>system`
+    end_id: int  # the token closing the system message (`<|im_end|>`); the context goes right before it
+    label: str = ""
+
+
+def teacher_view(ids: Sequence[int], context: TeacherContext | None) -> tuple[list[int], int, int]:
+    """The ids the teacher scores, the splice index and the shift of every position at or after it."""
+    if context is None or not context.ids:
+        return list(ids), 0, 0  # nothing spliced, nothing shifted
+    if tuple(ids[: len(context.system_prefix)]) != context.system_prefix:
+        raise ValueError("the chain does not start with a system message; the teacher context has nowhere to go")
+    try:
+        at = list(ids).index(context.end_id)
+    except ValueError:
+        raise ValueError("the chain's system message is never closed") from None
+    return [*ids[:at], *context.ids, *ids[at:]], at, len(context.ids)
+
+
+def teacher_positions(at: int, shift: int, positions: Sequence[int]) -> list[int]:
+    """Student positions mapped into the teacher's ids; each must lie after the splice."""
+    if any(position < at for position in positions):
+        raise ValueError("a scored position lies inside the system message, before the teacher context")
+    return [position + shift for position in positions]
+
+
+def score_chain(
+    client: Any, url: str, model: str, chain: Chain, top_k: int, context: TeacherContext | None = None
+) -> None:
+    """Fill the chain's teacher fields from one prompt-logprobs request. With a `context`, the teacher scores the
+    chain with that context in its system message; `chain.ids` and the trained positions are left untouched."""
+    ids, at, shift = teacher_view(chain.ids, context)
+    positions = teacher_positions(at, shift, chain.positions)
+    reasoning = teacher_positions(at, shift, chain.reasoning)
+    for student, teacher in zip(chain.positions + chain.reasoning, positions + reasoning, strict=True):
+        if ids[teacher] != chain.ids[student]:
+            raise ValueError(f"teacher position {teacher} does not hold the student's token at {student}")
+    response = client.post(f"{url}/v1/completions", json=teacher_request(model, ids, top_k), timeout=1800)
     response.raise_for_status()
     choice = response.json()["choices"][0]
     scores = choice.get("prompt_logprobs")
     if scores is None:
         raise ValueError("the teacher returned no prompt_logprobs")
-    chain.teacher, chain.teacher_top = parse_prompt_logprobs(scores, chain.ids, chain.positions, top_k)
-    chain.teacher_reasoning, _ = parse_prompt_logprobs(scores, chain.ids, chain.reasoning, 0)
+    chain.teacher, chain.teacher_top = parse_prompt_logprobs(scores, ids, positions, top_k)
+    chain.teacher_reasoning, _ = parse_prompt_logprobs(scores, ids, reasoning, 0)
+
+
+def load_teacher_context(tokenizer: Any, path: str) -> TeacherContext | None:
+    """The `--teacher-context-file` as a `TeacherContext` for a ChatML tokenizer (Qwen3.5)."""
+    if not path:
+        return None
+    text = Path(path).read_text(encoding="utf-8").strip()
+    body = f"\n\n# Skill file {Path(path).parent.name}/{Path(path).name}\n\n{text}"
+    return TeacherContext(
+        ids=tuple(tokenizer.encode(body, add_special_tokens=False)),
+        system_prefix=tuple(tokenizer.encode("<|im_start|>system", add_special_tokens=False)),
+        end_id=tokenizer.convert_tokens_to_ids("<|im_end|>"),
+        label=f"{Path(path).parent.name}/{Path(path).name}",
+    )
 
 
 # --------------------------------------------------------------------------------------------------
@@ -613,6 +670,10 @@ def train(args: argparse.Namespace) -> None:
     # The student: base + the starting adapter, trainable ("default") and frozen (the anchor).
     tokenizer = transformers.AutoTokenizer.from_pretrained(student.model, revision=student.revision_of(student.model))
     think_start, think_end = (tokenizer.convert_tokens_to_ids(t) for t in (THINK_START, THINK_END))
+    context = load_teacher_context(tokenizer, args.teacher_context_file)
+    if context is not None:
+        print(f"[opd] teacher context: {context.label}, {len(context.ids)} tokens in the teacher's system message",
+              flush=True)  # fmt: skip
     if student.sft.train_patch:
         resolve(student.sft.train_patch).enable(chunk_size=args.attention_chunk_size)
     model_class = getattr(transformers, student.sft.model_class or "AutoModelForCausalLM")
@@ -704,6 +765,9 @@ def train(args: argparse.Namespace) -> None:
         "student_model": student.model,
         "start_adapter": args.start_adapter,
     }
+    if context is not None:
+        versions["teacher_context"] = context.label
+        versions["teacher_context_tokens"] = len(context.ids)
     if args.allow_vllm_mismatch:
         versions["vllm_mismatch_allowed"] = True
     converter = student.lora.adapter_converter
@@ -764,8 +828,9 @@ def train(args: argparse.Namespace) -> None:
         # (ii) the teacher scores every token the student wrote (the engine's ids, exactly).
         scoring = time.monotonic()
         flat = [chain for built in chains for chain in built]
+        score = partial(score_chain, http, teacher_url, args.teacher_model, top_k=args.teacher_top_k, context=context)
         with ThreadPoolExecutor(max_workers=args.teacher_concurrency) as pool:
-            list(pool.map(lambda c: score_chain(http, teacher_url, args.teacher_model, c, args.teacher_top_k), flat))
+            list(pool.map(score, flat))
         scoring_seconds = time.monotonic() - scoring
         # (iii) updates on the scored chains, episodes split evenly over the round's updates.
         training = time.monotonic()
@@ -977,6 +1042,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--teacher-model", required=True, help="Teacher with the student's tokenizer (served locally)")
     parser.add_argument("--teacher-top-k", type=int, default=1, help="Teacher top-k logprobs per position (0: none)")
     parser.add_argument("--teacher-concurrency", type=int, default=4)
+    parser.add_argument(
+        "--teacher-context-file",
+        default="",
+        help="Text spliced into the teacher's system message only (e.g. a SKILL.md); the student never sees it",
+    )
     parser.add_argument("--teacher-max-model-len", type=int, default=65536)
     parser.add_argument("--teacher-gpu-memory", type=float, default=0.85)
     parser.add_argument("--teacher-batched-tokens", type=int, default=4096)

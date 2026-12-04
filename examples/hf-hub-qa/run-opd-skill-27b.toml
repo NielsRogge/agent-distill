@@ -1,0 +1,54 @@
+# OPD run 2: run 1 (`run-opd-27b.toml`) with a skill-aware teacher. In run 1 the student stopped reading the hf-cli
+# skill by round 5 and then guessed `hf` commands (1.25 CLI rejections per factual episode): the 27B teacher scored the
+# student's tokens without ever having seen the skill. Here the teacher scores every chain with SKILL.md in its system
+# message (`[opd] teacher_context`); the student's ids, trained positions and prompts are unchanged. Same start (#44),
+# rounds, episodes, prompts, seed and hyperparameters as run 1, so the teacher signal is the only change.
+#
+#   distill run examples/hf-hub-qa/run-opd-skill-27b.toml --dry-run
+#   # the smoke round (16 episodes, 1 update) under its own name:
+#   distill run examples/hf-hub-qa/run-opd-skill-27b.toml --stages opd \
+#       --set name=qwen35-4b-think-opd-skill-27b-hf-hub-qa-pi-160-smoke --set opd.timeout=75m \
+#       --set 'opd.args=["--rounds","1","--episodes-per-round","16","--heldout-samples","20"]'
+task = "."
+teacher = "qwen3.5-27b"  # its `model` is served locally as the OPD teacher (not through Inference Providers)
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+judge = "gemini-4-hydrogen"  # the open-ended rubrics' judge (reward logged only)
+name = "qwen35-4b-think-opd-skill-27b-hf-hub-qa-pi-160"
+stages = ["opd", "eval"]
+
+[repos]
+replay = "agent-distillation-hf/qwen35-4b-think-replay-openr1-oasst"  # shared by every Qwen3.5-4B (thinking) run
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[opd]
+start = "agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-lora"  # #44
+tasks = ["task.py", "open_ended.py"]
+shares = [0.5, 0.5]
+teacher_context = "skills/hf-cli/SKILL.md"  # in the teacher's system message only
+timeout = "6h"
+args = [
+  "--rounds", "8",
+  "--episodes-per-round", "64",
+  "--updates-per-round", "2",
+  "--max-concurrent-rollouts", "32",
+  "--learning-rate", "1e-5",
+]
+
+[eval]
+splits = ["test"]
+limit = 377  # all v2 test questions
+concurrency = 4  # anonymous Hub API rate limits
+timeout = 300
+max_tool_calls = 15
+variants = ["opd"]
+
+[budget]
+traces_usd = 0
+judge_usd = 6  # ~256 open-ended rollouts at ~$0.017; the cap stops judging, never training
+gpu_usd = 65  # the OPD job's worst case: 6 h on 2x H200 ($10/h)

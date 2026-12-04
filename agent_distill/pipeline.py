@@ -762,6 +762,18 @@ def opd_task_files(run: Run) -> list[str]:
     return [f"/work/task/{name}" for name in names]
 
 
+def opd_teacher_context(run: Run) -> list[str]:
+    """`--teacher-context-file` for `[opd] teacher_context`, a file of the task folder as jobs see it."""
+    name = run.config.opd.teacher_context
+    if not name:
+        return []
+    folder = run.config.path(run.config.task)
+    folder = folder if folder.is_dir() else folder.parent
+    if not (folder / name).is_file():
+        raise SystemExit(f"[opd] teacher_context: {name} is not a file of the task folder {folder}")
+    return ["--teacher-context-file", jobs.q(f"/work/task/{name}")]
+
+
 def opd_jobs(run: Run, rev: str) -> list[jobs.Job]:
     """On-policy distillation (`stages.opd`) from a LoRA adapter, scored by a teacher with the student's tokenizer
     served next to it (two GPUs: the teacher; the trainer and the student's vLLM)."""
@@ -788,6 +800,7 @@ def opd_jobs(run: Run, rev: str) -> list[jobs.Job]:
         jobs.q(settings.start or run.repo("lora")),
         "--teacher-model",
         jobs.q(teacher_model),
+        *opd_teacher_context(run),
         "--vllm-version",
         jobs.q(student.serve.vllm_version),
         "--hub-model-id",

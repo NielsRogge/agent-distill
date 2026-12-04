@@ -565,6 +565,13 @@ importance-sampled policy gradient on it, summed and divided by the update's tra
   reasoning made students overthink). `--train-reasoning` trains it too, for the masked-vs-unmasked ablation. The
   teacher still scores reasoning tokens, and each round reports their reverse KL separately.
 
+**Teacher context.** `[opd] teacher_context` (`--teacher-context-file`) gives the teacher text the student never sees,
+e.g. the task's `SKILL.md`: its tokens are spliced into a copy of each chain right before the system message closes
+(`<|im_end|>`), and every scored position is read that many tokens later. The trained ids, positions and behaviour
+logprobs stay the engine's; the stage checks that each shifted position holds the student's token. Motivation
+(hf-hub-qa run 1): a teacher that never saw the skill scored the student's skill reads as unremarkable and its CLI
+guesses as plausible, and the student stopped reading the skill.
+
 **Anchor.** A KL anchor to the *starting* adapter (a frozen second copy of it, PEFT adapter `anchor`): KL(p_start ‖
 p_θ) on samples of the shared out-of-domain replay pool (the SFT stage's, `--replay-per-update` per update), as recipe
 (a)'s replay anchors SFT to the base. `--beta` adds an on-policy k3 KL to the starting adapter on the trained tokens
