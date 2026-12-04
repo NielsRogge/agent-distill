@@ -3,8 +3,9 @@
 # teacher's evaluation on test + validation under the students' settings (180 s, 15 tool calls, first 50 fully
 # scoreable rows of each split: 42 test and 50 validation papers, 184 fields, as url-extraction's tables).
 #
-# Traces: one attempt per train row with a verified requested field (1,732 rows, url-extraction's --accept-partial),
-# 20 tool calls (url-extraction's trace limit); GLM-5.2 gave 873 accepted traces this way.
+# Traces: one attempt per train row with a verified requested field (url-extraction's --accept-partial), 20 tool calls
+# (url-extraction's trace limit). GLM-5.2 traced all 1,732 such rows for 873 accepted traces; GLM-5.3 accepted 15 of 20
+# in the budget pilot ($0.11), so the first 1,160 rows aim at a similar count (~870).
 #
 #   distill run examples/paper-urls/run-glm53-teacher.toml --dry-run
 task = "."
@@ -20,6 +21,7 @@ bill_to = "huggingface"
 collection = "agent-distillation-hf/url-extraction-6b0a9eccda28faaa08678ddb"  # URL extraction (use case): shared traces
 
 [traces]
+limit = 1160
 attempts = 1
 
 [eval]
@@ -31,5 +33,5 @@ max_tool_calls = 15
 variants = ["teacher"]
 
 [budget]
-traces_usd = 100  # GLM-5.2 cost ~$0.03 per paper: ~$55 for 1,732 rows; the stage stops at the cap
+traces_usd = 25  # pilot: $0.11 for 20 rows (~$7 for 1,160); the stage stops at the cap
 gpu_usd = 10  # CPU jobs only

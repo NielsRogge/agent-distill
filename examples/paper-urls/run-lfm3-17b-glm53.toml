@@ -22,7 +22,7 @@ replay = "agent-distillation-hf/lfm3-17b-replay-openr1-oasst"  # shared by every
 [hub]
 namespace = "agent-distillation-hf"
 bill_to = "huggingface"
-collection = ""  # URL extraction · LFM3 (family): to be created (ask first, AGENTS.md)
+collection = "agent-distillation-hf/url-extraction-lfm3-6b12e0a720b3495ae8bed7c8"  # URL extraction · LFM3 (family)
 
 [eval]
 splits = ["test", "validation"]
