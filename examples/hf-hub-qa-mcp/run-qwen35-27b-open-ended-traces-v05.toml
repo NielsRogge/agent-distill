@@ -1,0 +1,33 @@
+# Accepted Qwen3.5-27B open-ended traces through the HF MCP server 0.5.x (`open_ended_v05.py`: `hf_fs` +
+# `hub_repo_details`) on the 240 open-ended training questions (`agent-distillation-hf/hf-hub-questions-train`),
+# disjoint from the judged `seed` and `test` questions. The MCP twin of the CLI's
+# `examples/hf-hub-qa/run-qwen35-27b-open-ended-traces.toml` (#44): same teacher profile (DeepInfra, the model card's
+# thinking-mode sampling), rubrics (Gemini 4 Hydrogen judge), limits and attempts. Feeds
+# `rewrite_grounded_traces.py --task examples/hf-hub-qa-mcp/open_ended_v05.py --assistant MCP` and
+# `run-think-mixed-grounded-27b-v05.toml`. Teacher-only artifacts: the use-case collection.
+#
+#   distill run examples/hf-hub-qa-mcp/run-qwen35-27b-open-ended-traces-v05.toml --dry-run
+task = "open_ended_v05.py"
+teacher = "qwen3.5-27b"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-27b-hf-hub-qa-mcp-v05-open-ended-pi-160"
+stages = ["traces"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hugging-face-hub-qa-6b0a9ec0b0d291cc23d3e865"  # Hugging Face Hub QA (use case)
+raw_logs = false
+
+[traces]
+split = "train"
+limit = 240
+attempts = 2
+shards = 2
+concurrency = 4  # anonymous MCP rate limits
+
+[budget]
+traces_usd = 10  # ~270 episodes; the CLI twin's 27B run spent $8.28 (221 accepted rows); MCP episodes are shorter
+judge_usd = 6   # ~270 Gemini 4 Hydrogen calls at ~$0.017
+gpu_usd = 0
