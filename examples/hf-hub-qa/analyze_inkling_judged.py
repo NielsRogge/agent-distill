@@ -106,7 +106,8 @@ def reasons(record: dict[str, Any]) -> list[str]:
         return ["output limit"]
     if failure or not str(record.get("answer") or "").strip():
         return [f"harness/parser error: {(failure or str(record.get('answer_error')))[:60]}"]
-    found = [f"gate {g}" for g in ("read_only", "used_hub") if scores.get(g) is not None and scores[g] < 1]
+    gates = ("read_only", "allowed_tools", "used_hub")  # allowed_tools: the MCP twin's gate
+    found = [f"gate {g}" for g in gates if scores.get(g) is not None and scores[g] < 1]
     if scores.get("grounded") is not None and scores["grounded"] < 1:
         found.append("grounded gate")
     if scores.get("reference") is not None and scores["reference"] < REFERENCE_PASS - 1e-9:
