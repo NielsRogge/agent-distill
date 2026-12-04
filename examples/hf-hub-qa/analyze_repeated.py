@@ -72,11 +72,16 @@ def main() -> None:
     parser.add_argument("--attempts", type=int, default=0, help="use the first N attempts per question (0: all)")
     parser.add_argument("--seed-questions", type=int, default=51)
     parser.add_argument("--local", type=Path, help="read episodes from this folder instead of the Hub")
+    # e.g. "provider error: 429": an API teacher's rate-limited episodes are an infrastructure failure, not the model's;
+    # the traces stage records them and then re-runs the same attempt, so both records would count otherwise
+    parser.add_argument("--drop-failure", action="append", default=[],
+                        help="drop episodes whose failure contains this text (repeatable)")  # fmt: skip
     args = parser.parse_args()
 
     rates: dict[str, dict[str, dict[str, float]]] = {}  # scope -> label -> row -> rate
     first: dict[str, dict[str, dict[str, float]]] = {}
     noise: dict[str, dict[str, Any]] = {}
+    dropped_counts: dict[str, dict[str, int]] = {}  # label -> split -> episodes dropped by --drop-failure
     for label in args.labels:
         every: dict[str, float] = {}
         every_first: dict[str, float] = {}
@@ -85,6 +90,10 @@ def main() -> None:
         for split in args.splits:
             name, _, dataset = label.partition("@")
             records = load(dataset or args.dataset, name, split, None if dataset else args.local)
+            dropped = [r for r in records if any(t in str(r.get("failure") or "") for t in args.drop_failure)]
+            if dropped:
+                records = [r for r in records if r not in dropped]
+                dropped_counts.setdefault(label, {})[split] = len(dropped)
             split_rates = pass_rates(records, attempts=args.attempts or None)
             split_first = pass_rates(records, attempts=1)
             rates.setdefault(split, {})[label] = {f"{split}/{k}": v for k, v in split_rates.items()}
@@ -102,6 +111,8 @@ def main() -> None:
                         "share": round(disagree / multi, 4) if multi else None}  # fmt: skip
 
     report: dict[str, Any] = {"dataset": args.dataset, "agent_noise": noise, "scopes": {}}
+    if args.drop_failure:
+        report["dropped"] = {"failure_contains": args.drop_failure, "episodes": dropped_counts}
     for scope, by_label in rates.items():
         report["scopes"][scope] = {
             "models": {label: describe(values) for label, values in by_label.items()},

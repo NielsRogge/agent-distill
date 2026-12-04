@@ -1,0 +1,32 @@
+# The open-ended teacher Qwen3.5-27B (teacher profile `qwen3.5-27b`, DeepInfra through HF Inference Providers, billed
+# to `huggingface`) on the reliable open-ended setup of `run-repeated-judged.toml` (#43): the 51 `seed` plus the 153
+# held-out `test` questions, 2 episodes per question, 600 s, 20 tool calls, the Gemini judge, `pi@1.6.0`. Teacher-only
+# run, so its evaluation goes in the "Hugging Face Hub QA" use-case collection. Compare with `analyze_repeated.py` as in
+# `run-repeated-judged-base.toml`.
+#
+#   distill run examples/hf-hub-qa/run-repeated-judged-teacher-27b.toml --dry-run
+task = "judged.py"
+teacher = "qwen3.5-27b"
+student = "qwen3.5-4b-think"  # names the run; not evaluated (teacher only)
+harness = "pi@1.6.0"
+name = "qwen35-27b-hf-hub-qa-judged-repeated-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hugging-face-hub-qa-6b0a9ec0b0d291cc23d3e865"  # Hugging Face Hub QA (use case)
+raw_logs = false
+
+[eval]
+splits = ["seed", "test"]
+limit = 153  # every row of both splits (seed has 51)
+attempts = 2
+timeout = 600
+max_tool_calls = 20
+variants = ["teacher"]
+
+[budget]
+traces_usd = 11  # teacher API cap per job: test is 306 episodes at ~$0.032 (~$9.8), seed 102 (~$3.3)
+judge_usd = 12   # a cap split over the 2 jobs; expected ~$7
+gpu_usd = 0

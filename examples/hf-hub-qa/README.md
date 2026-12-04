@@ -796,6 +796,68 @@ Artifacts (public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/age
 [CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-eval),
 [open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-judged-repeated-pi-160-eval). <!-- pragma: allowlist secret -->
 
+### Open-ended before → after: untrained Qwen3.5-4B and the Qwen3.5-27B teacher (`run-repeated-judged-base.toml`, `run-repeated-judged-teacher-27b.toml`)
+
+The two baselines the 27B-trace student lacked on the reliable open-ended setup (`run-repeated-judged.toml`: seed 51 +
+test 153, 2 episodes per question, 600 s, 20 calls, Gemini judge, `pi@1.6.0`; vLLM 0.34.0 on one A100 for the 4B):
+- **Untrained Qwen3.5-4B:** the `qwen3.5-4b-think` profile (thinking on, `qwen3` reasoning parser, the same decoding),
+  no adapter. The same serving mode as the trained students, so it is the fair "before".
+- **Qwen3.5-27B teacher:** the `qwen3.5-27b` teacher profile (DeepInfra through Inference Providers).
+
+Both ran on 2026-12-04. The 27B-trace student is its 2026-12-03 record (previous section), not a same-day re-run.
+
+**Rate-limited teacher episodes.** On test, DeepInfra answered 28 teacher episodes with HTTP 429. For 25 of them the
+traces stage re-ran the same attempt and recorded both episodes, and `pass_rates` counted both. The other 3 never got
+a second episode. A 429 is an infrastructure failure, not the model's, so the teacher is scored with
+`analyze_repeated.py --drop-failure "provider error: 429"`; those 3 questions have one teacher episode. Counting the
+429s as failures gives 0.849 [0.81, 0.89] overall and 0.831 on test.
+
+Mean per-question pass rate (expected passes), 95% bootstrap CI:
+
+| Model | Seed (51) | Test (153) | All (204) | Attempt 1 (204) | Calls mean (med) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Qwen3.5-4B, untrained | 0.608 (31) [0.50, 0.72] | 0.634 (97) [0.57, 0.69] | 0.627 (128) [0.57, 0.68] | 0.657 | 7.3 (5) |
+| **4B mixed grounded, 27B traces (#44)** | **0.804 (41)** [0.72, 0.88] | **0.781 (119.5)** [0.73, 0.83] | **0.787 (160.5)** [0.74, 0.83] | **0.779** | **5.9 (4)** |
+| Qwen3.5-27B teacher | 0.902 (46) [0.83, 0.96] | 0.876 (134) [0.83, 0.92] | 0.882 (180) [0.84, 0.92] | 0.863 | 5.5 (4) |
+
+Paired comparisons (difference in questions, 95% CI of the per-question difference, questions won / lost, `p` from
+the sign-flip permutation test):
+
+| Comparison | Seed (51) | Test (153) | All (204) |
+| --- | --- | --- | --- |
+| Student vs untrained 4B | +10.0 [+0.07, +0.33], 19 / 8, p = 0.008 | **+22.5 [+0.08, +0.21], 56 / 20, p < 0.001** | **+32.5 [+0.10, +0.22], 75 / 28, p < 0.001** |
+| Student vs 27B teacher | -5.0 [-0.18, -0.02], 4 / 14, p = 0.031 | -14.5 [-0.15, -0.04], 18 / 42, p = 0.003 | **-19.5 [-0.14, -0.05], 22 / 56, p < 0.001** |
+
+With attempt 1 only: student vs untrained +25 of 204 (49 / 24, p = 0.005); student vs teacher -17 (18 / 35,
+p = 0.027). Agent noise (questions whose two episodes disagree): untrained 32%, student 25%, teacher 13%.
+
+Failed episodes by reason (an episode can miss several bars, so the reasons add up to more than the failures; counted
+with `failures_repeated.py` over all attempts, the teacher without the 429s):
+
+| Model | Failed | Judge correctness | Grounded gate | Reference miss | Call limit (20) | Timeout (600 s) | Other |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Qwen3.5-4B, untrained | 152 / 408 | 86 | 8 | 38 | 42 | 1 | output limit 1 |
+| 27B-trace student | 87 / 408 | 42 | 21 | 9 | 20 | 2 | no final answer 3 |
+| Qwen3.5-27B teacher | 48 / 405 | 20 | 12 | 7 | 8 | 0 | `read_only` gate 3 |
+
+**Reading.**
+- **Distillation closes about 60% of the gap:** the untrained 4B scores 0.627, the student 0.787 and the teacher
+  0.882. The student is 32.5 questions ahead of its untrained base (p < 0.001), and the gain holds on the held-out test
+  split alone (+22.5 of 153). It is still 19.5 questions behind the teacher (p < 0.001).
+- **Where the gain comes from:** compared with the untrained 4B, the student fails the judge's correctness bar half as
+  often (42 against 86), misses the live references a quarter as often (9 against 38) and hits the call limit half as
+  often (20 against 42), with fewer calls per episode (5.9 against 7.3). It fails the grounded gate more often (21
+  against 8): the untrained model's answers stay shorter and closer to the tool output.
+- **The teacher's lead is judge correctness and stability:** it fails the judge in 20 episodes against the student's
+  42, and its two episodes of a question disagree half as often (13% against 25%).
+
+Spend: about $26 of the $35 cap. The untrained 4B ran on one A100 for $3.3 (25 + 54 min). The teacher cost $11.3 in
+API spend plus about $1.5 of CPU. The judge cost about $9.7 (573 calls). The smokes cost about $0.6. Evaluations:
+[`qwen35-4b-think-base-…-judged-repeated-…-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-base-hf-hub-qa-judged-repeated-pi-160-eval)
+(Hub QA · Qwen3.5) and
+[`qwen35-27b-…-judged-repeated-…-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-27b-hf-hub-qa-judged-repeated-pi-160-eval)
+(Hugging Face Hub QA). <!-- pragma: allowlist secret -->
+
 ### On-policy distillation from Qwen3.5-27B (`run-opd-27b.toml`, `stages.opd`)
 
 The 27B-trace student above (#44) trained further on its own episodes, with Qwen3.5-27B scoring every token
