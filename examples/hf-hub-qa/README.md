@@ -888,10 +888,97 @@ Spend: about $70 of the $110 cap.
 Artifacts:
 - [OPD LoRA adapter](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-pi-160-opd-lora)
   (public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08)).
-- Still private, awaiting the credential scan and `publish`:
-  - rollouts (`…-pi-160-opd-rollouts`);
-  - CLI eval (`…-pi-160-eval`);
-  - open-ended eval (`…-judged-repeated-pi-160-eval`).
+- Public after the credential scan:
+  - [rollouts](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-pi-160-opd-rollouts);
+  - [CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-pi-160-eval);
+  - [open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-judged-repeated-pi-160-eval)
+    (29 test-split records carry the judge-budget error noted above; the dataset card says so).
+
+### OPD with a skill-aware teacher (`run-opd-skill-27b.toml`)
+
+Run 1 above with a single change.
+- **The change:** the 27B teacher scores every chain with the hf-cli `SKILL.md` in its system message (10,005
+  tokens, `[opd] teacher_context`, DESIGN.md §7).
+- **What stays the same:** the student never sees the skill; its token ids, trained positions and sampling logprobs
+  stay the engine's. The start (#44), the 8 rounds of 64 episodes, the prompts, the seed and the hyperparameters are
+  run 1's; a test checks that the job differs only in the teacher context.
+- **Why:** in run 1 the student stopped reading the skill and then guessed `hf` commands, and its teacher had never
+  seen the skill either.
+
+| Round | Reverse KL / token (actions) | (reasoning, not trained) | Factual passed | Open-ended passed | `read_skill` (factual / open-ended) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.213 | 0.287 | 30/32 | 18/32 | 23 / 18 |
+| 4 | 0.160 | 0.197 | 32/32 | 16/32 | 0 / 5 |
+| 7 | 0.133 | 0.184 | 32/32 | 21/32 | 0 / 1 |
+| 8 | 0.139 | 0.215 | 31/32 | 16/32 | 0 / 0 |
+
+Training diagnostics:
+- **Teacher agreement:** the teacher's top-1 token matched the student's 89-91% of the time.
+- **Importance ratio:** about 1.00.
+- **Re-render check:** the template re-render matched the engine on every call checked (206/206 in round 8).
+- **Drift:** held-out drift against the start was `6.7e-4` nats/token (run 1: `7.2e-4`); against base, `2.75e-3`.
+- **CLI rejections in the training rollouts** (factual, per episode): rounds 1-4 run 1 0.34, 0.47, 0.66, 0.91;
+  run 2 0.28, 0.38, 0.25, 0.06.
+
+**Results.** The setups are those above, all on 2026-12-04. Run 1 and the start are the records in the run-1 section
+above; the run-2 student was evaluated the same afternoon. Open-ended scores are the mean per-question pass rate,
+with a 95% bootstrap CI:
+
+| Model | Open-ended seed (51) | Test (153) | All (204) | Calls mean (med) | Call-limit fails | Timeouts | `read_skill` | `hf_errors` | Think words / turn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **OPD, skill-aware teacher** | 0.814 [0.73, 0.89] | 0.794 [0.74, 0.84] | **0.799 (163)** [0.75, 0.84] | **3.9 (3)** | **5 / 408** | 4 | 0 / 408 | **0.30** | 40 |
+| OPD, run 1 | 0.794 [0.71, 0.87] | 0.801 [0.75, 0.85] | **0.799 (163)** [0.75, 0.84] | 4.5 (3) | 12 / 408 | 3 | 1 / 408 | 0.46 | 38 |
+| #44 start | 0.833 [0.75, 0.91] | 0.755 [0.70, 0.81] | 0.775 (158) [0.73, 0.82] | 6.1 (4) | 19 / 408 | 7 | 234 / 408 | 0.37 | 41 |
+
+| Factual CLI (377) | Passed | Calls mean (med) | Call-limit fails | `read_skill` | `hf_errors` | Think words / turn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **OPD, skill-aware teacher** | **367/377** | **2.45 (2)** | 1 | 0/377 | 0.17 | 49 |
+| OPD, run 1 | **367/377** | 3.67 (3) | 1 | 1/377 | 1.25 | 42 |
+| #44 start | 364/377 | 3.20 (3) | 2 | 221/377 | **0.15** | 56 |
+
+Paired comparisons:
+
+| Comparison | Open-ended all (204) | Test (153) | Factual McNemar (attempt 1) |
+| --- | --- | --- | --- |
+| Skill-aware vs run 1 | 0.0 [-0.04, +0.04], 35 / 31, p = 1.0 | -1.0, 25 / 25, p = 0.89 | 4 / 4, p = 1.0 |
+| Skill-aware vs start | +5.0 [-0.03, +0.08], 47 / 33, p = 0.40 | +6.0, 37 / 23, p = 0.23 | 8 / 5, p = 0.58 |
+
+Each open-ended cell gives the difference in questions with the 95% CI of the per-question difference, then questions
+won / lost and the permutation `p`. The smallest difference these setups detect is about 12-15 of 204 open-ended
+questions. Agent noise (questions whose two episodes disagree) is 22%, 23% and 28%.
+
+**Reading.**
+- **Same scores as run 1, cheaper episodes.** Pass rates are unchanged, while every efficiency number improves:
+  - factual calls fall from 3.67 to 2.45 per episode (median 2), against 3.20 for the start;
+  - open-ended calls fall from 4.5 to 3.9, against 6.1 for the start;
+  - open-ended call-limit failures fall from 12 to 5 of 408, against 19.
+- **The guessing is gone, though the skill reads are not back.**
+  - CLI rejections per factual episode drop from 1.25 (run 1) to 0.17, the start's level (0.15). Open-ended
+    rejections are 0.30, below both run 1 (0.46) and the start (0.37).
+  - The student still never reads the skill (0 of 785 episodes), even though nothing trained it away from reading:
+    with the skill in context, the teacher puts high probability on the right command (`hf models info`) and low on
+    the guess (`hf model info`), and does not favour the extra read.
+  - So the student learns the CLI's commands from the teacher instead of looking them up. On the CLI this task
+    covers that is cheaper; for commands outside it, the student has no lookup habit left. That is the trade-off of
+    distilling from a teacher that already knows the skill.
+- **Overall:** against the #44 start, the skill-aware OPD student matches its scores with 23% fewer factual calls,
+  36% fewer open-ended calls and a quarter of its call-limit failures. That is the run-1 efficiency without run 1's
+  CLI errors.
+
+Spend: about $44 of the $70 cap.
+- Smoke: about $2.8.
+- Training: about $21 (2x H200, 2 h 4 min), plus about $4 judge.
+- CLI eval: about $4.3 (51 min, H200).
+- Open-ended eval: about $4.3 (A100: 30 + 73 min), plus about $8 judge.
+- The references were not re-run: their records are from the same day.
+
+Artifacts:
+- [OPD adapter, skill-aware teacher](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-opd-skill-27b-hf-hub-qa-pi-160-opd-lora)
+  (public, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08)).
+- Public after the credential scan:
+  - [rollouts](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-skill-27b-hf-hub-qa-pi-160-opd-rollouts);
+  - [CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-skill-27b-hf-hub-qa-pi-160-eval);
+  - [open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-skill-27b-hf-hub-qa-judged-repeated-pi-160-eval).
 
 ## Running it
 
@@ -992,6 +1079,7 @@ uv run distill run examples/hf-hub-qa/run-repeated-judged-27b.toml --dry-run
 
 # On-policy distillation of #44 from Qwen3.5-27B (2x H200), then the behaviour and paired analyses
 uv run distill run examples/hf-hub-qa/run-opd-27b.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-opd-skill-27b.toml --dry-run  # skill-aware teacher
 uv run --extra hub python examples/hf-hub-qa/analyze_opd.py \
   --dataset agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-pi-160-eval --splits test --limit 15
 uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py --labels opd start44 \
