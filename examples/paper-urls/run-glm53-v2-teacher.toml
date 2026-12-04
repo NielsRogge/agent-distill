@@ -1,0 +1,36 @@
+# GLM-5.3 teacher on dataset v2 (task_v2.py) in OpenCode 1.2.4, the harness of every published url-extraction result:
+# one trace set on v2's train split, shared by the Qwen3.5-4B (run-qwen35-4b-v2-glm53.toml) and LFM3-1.7B
+# (run-lfm3-17b-v2-glm53.toml) students, and the teacher's evaluation on test_hard (175 papers, 269 fields, every
+# paper with a verified field) under the students' settings (180 s, 15 tool calls).
+#
+# Traces: one attempt per train row with a verified requested field (url-extraction's --accept-partial), 20 tool calls
+# (url-extraction's trace limit): all 2,772 such rows, the 1,710 of v1 and the 1,062 mined harder papers. The budget
+# pilot (20 v1 rows) accepted 15 for $0.11.
+#
+#   distill run examples/paper-urls/run-glm53-v2-teacher.toml --dry-run
+task = "task_v2.py"
+teacher = "glm-5.3"
+student = "qwen3.5-4b"  # required by the config; this run trains and serves no student
+harness = "opencode@1.2.4"
+name = "paper-urls-v2-glm-53-opencode-124"
+stages = ["traces", "eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"
+collection = "agent-distillation-hf/url-extraction-6b0a9eccda28faaa08678ddb"  # URL extraction (use case): shared traces
+
+[traces]
+attempts = 1
+
+[eval]
+splits = ["test_hard"]
+limit = 175
+concurrency = 8
+timeout = 180
+max_tool_calls = 15
+variants = ["teacher"]
+
+[budget]
+traces_usd = 40  # pilot: $0.0055 per paper on v1 rows (~$15 for 2,772 rows; harder rows cost more); stops at the cap
+gpu_usd = 10  # CPU jobs only

@@ -22,7 +22,6 @@ from agent_distill.records import mcnemar_exact
 from agent_distill.stats import bootstrap_ci, paired_test
 
 FIELDS = ("github", "project_page")
-SPLITS = ("test", "validation")
 
 
 def load(repo: str, label: str, split: str) -> dict[str, dict[str, Any]]:
@@ -66,18 +65,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sources", nargs="+", help="NAME=REPO:LABEL")
     parser.add_argument("--pairs", nargs="*", default=[], help="A:B pairs to test (A minus B)")
+    parser.add_argument("--splits", nargs="+", default=["test", "validation"], help="e.g. test_hard (v2 runs)")
     args = parser.parse_args()
+    splits = tuple(args.splits)
+    shown = (*splits, "pooled") if len(splits) > 1 else splits
     data: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
     for source in args.sources:
         name, _, spec = source.partition("=")
         repo, _, label = spec.rpartition(":")
-        data[name] = {split: load(repo, label, split) for split in SPLITS}
-        pooled = {f"{split}/{row}": r for split in SPLITS for row, r in data[name][split].items()}
+        data[name] = {split: load(repo, label, split) for split in splits}
+        pooled = {f"{split}/{row}": r for split in splits for row, r in data[name][split].items()}
         data[name]["pooled"] = pooled
     print("| Model | Split | Papers | Fields | Field accuracy (95% CI) | Exact | Passed | Tool calls | Leaks |")
     print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
     for name, splits in data.items():
-        for split in (*SPLITS, "pooled"):
+        for split in shown:
             d = describe(splits[split])
             print(f"| {name} | {split} | {d['papers']} | {d['fields']:.0f} | {100 * d['accuracy']:.1f}% "
                   f"({100 * d['ci'][0]:.1f}-{100 * d['ci'][1]:.1f}) | {d['exact']} | {d['passed']} | "
@@ -88,7 +90,7 @@ def main() -> None:
         print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
     for pair in args.pairs:
         a, _, b = pair.partition(":")
-        for split in (*SPLITS, "pooled"):
+        for split in shown:
             ra, rb = data[a][split], data[b][split]
             test = paired_test({k: per_paper(r)[0] for k, r in ra.items()}, {k: per_paper(r)[0] for k, r in rb.items()})
             shared = sorted(set(ra) & set(rb))
@@ -102,7 +104,8 @@ def main() -> None:
             low, high = test["diff_ci"]
             print(f"| {a} vs {b} | {split} | {len(shared)} | {100 * acc_a:.1f}% / {100 * acc_b:.1f}% | "
                   f"{test['diff']:+.3f} ({low:+.3f} to {high:+.3f}) | {test['wins']}/{test['losses']} | "
-                  f"{test['permutation_p']:.3g} | {only_a}/{only_b} | {mcnemar_exact(only_a, only_b):.3g} |")  # fmt: skip
+                  f"{test['permutation_p']:.3g} | {only_a}/{only_b} | "
+                  f"{mcnemar_exact(only_a, only_b):.3g} |")  # fmt: skip
 
 
 if __name__ == "__main__":

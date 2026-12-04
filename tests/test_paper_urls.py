@@ -304,3 +304,18 @@ def test_rescore_reports_pooled_field_accuracy() -> None:
     summary = summarize(rescore(records, TASK, {"1": row()}, name="eval/test.jsonl"))["adapter"]
     assert summary["pooled"]["url_correctness"] == pytest.approx(3 / 6)
     assert summary["unscorable"] == 0
+
+
+def test_v2_task_is_the_v1_task_on_dataset_v2() -> None:
+    # task_v2.py (test_hard runs): v1's prompts, rubrics and limits on paper-url-extraction-v2, every partly scoreable
+    # row in evaluation (url-extraction's --eval-include-partial: test_hard's 175 papers / 269 fields).
+    v2 = load_task("examples/paper-urls/task_v2.py")
+    assert v2.name == "paper-urls-v2" and v2.dataset.repo == "nielsr/paper-url-extraction-v2"
+    assert v2.dataset.splits["eval"][0] == "test_hard"
+    assert v2.dataset.filter is v2.dataset.train_filter is TASK.dataset.train_filter
+    assert (v2.rubrics, v2.system_prompt, v2.limits, v2.workspace_prefix) == (
+        TASK.rubrics,
+        TASK.system_prompt,
+        TASK.limits,
+        TASK.workspace_prefix,
+    )

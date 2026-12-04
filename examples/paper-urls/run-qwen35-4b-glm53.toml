@@ -1,15 +1,10 @@
-# GLM-5.3 -> Qwen3.5-4B in OpenCode 1.2.4: url-extraction's GLM-5.2 -> Qwen3.5-4B recipe with the newer teacher.
+# v1 test/validation extras for GLM-5.3 -> Qwen3.5-4B (the main run is run-qwen35-4b-v2-glm53.toml, trained on dataset
+# v2 and evaluated on test_hard): the first 50 fully scoreable rows of v1 test and validation (42 + 50 papers, 184
+# fields), as url-extraction README's tables, for base, the v2 run's SFT and SFT + GRPO models, and url-extraction's
+# GLM-5.2 students of those tables (SFT v2 adapter 85.7% / 90.0%, SFT v2 + GRPO v2 84.5% / 93.0%).
 #
-# Same student setup as url-extraction's 4B, so the comparison isolates the teacher:
-# - the `qwen3.5-4b` profile: Qwen3.5's default chat template (thinking on) without a reasoning parser, as
-#   url-extraction served it (its published 4B records carry `</think>` in about a third of the episodes). The leak
-#   guard would stop such an evaluation, so it only counts here (`max_reasoning_leak_rate = -1`);
-# - SFT: one epoch, bf16, 32k tokens, every assistant turn of a trajectory in one example (the profile's [sft]);
-# - probe + GRPO as url-extraction's GRPO v3: rows the merged SFT policy solves 1-3 of 4 times, lr 2e-5, 150 steps.
-#
-# Evaluation: base, SFT (adapter), SFT + GRPO, and url-extraction's GLM-5.2 students re-run in the same jobs' settings
-# (SFT v2 adapter, SFT v2 + GRPO v2 merged: the 85.7% / 84.5% test rows of its README) for paired comparisons.
-# Traces: run-glm53-teacher.toml (read only).
+# Served as url-extraction served its 4B: the `qwen3.5-4b` profile (thinking on, no reasoning parser), so reasoning
+# leaks are counted, not stopped (`max_reasoning_leak_rate = -1`).
 #
 #   distill run examples/paper-urls/run-qwen35-4b-glm53.toml --dry-run
 task = "."
@@ -17,25 +12,12 @@ teacher = "glm-5.3"
 student = "qwen3.5-4b"
 harness = "opencode@1.2.4"
 name = "qwen35-4b-paper-urls-glm-53-opencode-124"
-stages = ["sft", "merge", "probe", "grpo", "eval"]
-
-[repos]
-traces = "agent-distillation-hf/paper-urls-glm-53-opencode-124-traces"  # run-glm53-teacher.toml's accepted traces
+stages = ["eval"]
 
 [hub]
 namespace = "agent-distillation-hf"
 bill_to = "huggingface"
 collection = "agent-distillation-hf/url-extraction-qwen35-6b0a9ecc13450a8df1855048"  # URL extraction · Qwen3.5 (family)
-
-[sft]
-timeout = "3h"  # url-extraction: one epoch over 873 traces took ~55 min on one H200
-
-[probe]
-timeout = "3h"  # per shard: ~75 rows x 4 attempts at 8 concurrent episodes is ~1.2 h after vLLM startup
-
-[grpo]
-args = ["--learning-rate", "2e-5", "--max-steps", "150"]
-timeout = "4h"  # url-extraction: 100 steps took 43-58 min on 2x H200
 
 [eval]
 splits = ["test", "validation"]
@@ -48,8 +30,8 @@ max_reasoning_leak_rate = -1  # served as url-extraction served it: count leaks,
 
 [eval.models]
 base = "Qwen/Qwen3.5-4B"
-sft = "Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-paper-urls-glm-53-opencode-124-lora"
-grpo = "agent-distillation-hf/qwen35-4b-paper-urls-glm-53-opencode-124-sft-merged+agent-distillation-hf/qwen35-4b-paper-urls-glm-53-opencode-124-grpo-lora"
+sft = "Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-opencode-124-lora"
+grpo = "agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-opencode-124-grpo-merged"
 glm52-sft = "Qwen/Qwen3.5-4B+nielsr/qwen35-4b-url-agent-lora-v2"
 glm52-grpo = "nielsr/qwen35-4b-url-agent-grpo-v2-merged"
 

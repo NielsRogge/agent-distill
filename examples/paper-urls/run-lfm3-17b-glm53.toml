@@ -1,23 +1,14 @@
-# GLM-5.3 -> LFM3-1.7B in OpenCode 1.2.4, with the `lfm3-1.7b` profile's cross-format recipe (a) (CoT-proxy paper,
-# variant without CoT-proxies): an empty, unsupervised think block before every SFT target, the teacher's prose around
-# tool calls stripped, KL replay on LFM3-1.7B's own out-of-domain generations (the shared pool of the Hub QA LFM3
-# runs); thinking on at inference (qwen3 reasoning parser). The adapter is served on the pinned base for evaluation.
-# Traces: run-glm53-teacher.toml (read only), the same set as the Qwen3.5-4B student.
+# v1 test/validation extras for GLM-5.3 -> LFM3-1.7B (the main run is run-lfm3-17b-v2-glm53.toml, trained on dataset
+# v2 and evaluated on test_hard): base and the v2 run's recipe-(a) SFT adapter (served on the pinned base) on the first
+# 50 fully scoreable rows of v1 test and validation (42 + 50 papers, 184 fields).
 #
-# Phase 1 (`stages`): SFT, evaluate base and SFT. Phase 2, if the SFT model's difficulty probe qualifies a usable pool:
-#
-#   distill run examples/paper-urls/run-lfm3-17b-glm53.toml --stages merge,probe --dry-run
-#   distill run examples/paper-urls/run-lfm3-17b-glm53.toml --stages grpo,eval --set 'eval.variants=["grpo"]' --dry-run
+#   distill run examples/paper-urls/run-lfm3-17b-glm53.toml --dry-run
 task = "."
 teacher = "glm-5.3"
 student = "lfm3-1.7b"
 harness = "opencode@1.2.4"
 name = "lfm3-17b-think-sft-paper-urls-glm-53-opencode-124"
-stages = ["sft", "eval"]
-
-[repos]
-traces = "agent-distillation-hf/paper-urls-glm-53-opencode-124-traces"  # run-glm53-teacher.toml's accepted traces
-replay = "agent-distillation-hf/lfm3-17b-replay-openr1-oasst"  # shared by every LFM3-1.7B (thinking) run
+stages = ["eval"]
 
 [hub]
 namespace = "agent-distillation-hf"
@@ -30,7 +21,10 @@ limit = 50
 concurrency = 8
 timeout = 180
 max_tool_calls = 15
-variants = ["base", "sft"]
+
+[eval.models]
+base = "LiquidAI/LFM3-1.7B"
+sft = "LiquidAI/LFM3-1.7B+agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-lora"
 
 [budget]
-gpu_usd = 15  # per stage, worst case: SFT 10 h on one L4 ($0.80/h), eval jobs 3 h each
+gpu_usd = 15  # per stage, worst case: eval jobs 3 h each on one L4 ($0.80/h)

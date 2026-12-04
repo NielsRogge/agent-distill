@@ -1,11 +1,9 @@
-# GLM-5.3 teacher in OpenCode 1.2.4 (the harness of every published url-extraction result): one trace set on the train
-# split, shared by the Qwen3.5-4B (run-qwen35-4b-glm53.toml) and LFM3-1.7B (run-lfm3-17b-glm53.toml) students, and the
-# teacher's evaluation on test + validation under the students' settings (180 s, 15 tool calls, first 50 fully
-# scoreable rows of each split: 42 test and 50 validation papers, 184 fields, as url-extraction's tables).
+# v1 test/validation extras for the GLM-5.3 teacher (the main run is run-glm53-v2-teacher.toml, on dataset v2 and
+# test_hard): the teacher's evaluation in OpenCode 1.2.4 on the first 50 fully scoreable rows of v1 test and validation
+# (42 + 50 papers, 184 fields: url-extraction README's tables), 180 s, 15 tool calls.
 #
-# Traces: one attempt per train row with a verified requested field (url-extraction's --accept-partial), 20 tool calls
-# (url-extraction's trace limit). GLM-5.2 traced all 1,732 such rows for 873 accepted traces; GLM-5.3 accepted 15 of 20
-# in the budget pilot ($0.11), so the first 1,160 rows aim at a similar count (~870).
+# Its `traces` stage (the first 1,160 v1 train rows) was started and cancelled at ~16% when the plan moved to v2; those
+# partial traces are private and unused.
 #
 #   distill run examples/paper-urls/run-glm53-teacher.toml --dry-run
 task = "."
@@ -13,16 +11,13 @@ teacher = "glm-5.3"
 student = "qwen3.5-4b"  # required by the config; this run trains and serves no student
 harness = "opencode@1.2.4"
 name = "paper-urls-glm-53-opencode-124"
-stages = ["traces", "eval"]
+stages = ["eval"]
 
 [hub]
 namespace = "agent-distillation-hf"
 bill_to = "huggingface"
 collection = "agent-distillation-hf/url-extraction-6b0a9eccda28faaa08678ddb"  # URL extraction (use case): shared traces
 
-[traces]
-limit = 1160
-attempts = 1
 
 [eval]
 splits = ["test", "validation"]
@@ -33,5 +28,5 @@ max_tool_calls = 15
 variants = ["teacher"]
 
 [budget]
-traces_usd = 25  # pilot: $0.11 for 20 rows (~$7 for 1,160); the stage stops at the cap
+traces_usd = 5  # 92 teacher episodes at ~$0.006 each
 gpu_usd = 10  # CPU jobs only
