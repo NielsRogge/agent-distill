@@ -148,6 +148,48 @@ def test_the_teacher_scores_the_engine_ids_not_a_rendering():
     json.dumps(body)  # serializable as sent
 
 
+SYSTEM, SYSTEM_END = 1, 3  # the fixture's prompt [1, 2, 3, THINK]: system message [1, 2], closed by 3
+
+
+def skill_context(ids: tuple[int, ...] = (500, 501, 502)) -> opd.TeacherContext:
+    return opd.TeacherContext(ids=ids, system_prefix=(SYSTEM,), end_id=SYSTEM_END, label="hf-cli/SKILL.md")
+
+
+def test_a_skill_aware_teacher_scores_a_spliced_copy_and_the_trained_ids_stay_the_engines():
+    turns = two_call_episode()
+    chain = opd.episode_chains(turns, think_start=THINK, think_end=END)[0][0]
+    ids, positions, reasoning = list(chain.ids), list(chain.positions), list(chain.reasoning)
+    behaviour = list(chain.behaviour)
+    context = skill_context()
+    shift = len(context.ids)
+    teacher = FakeTeacher(top={chain.positions[0] + shift: [(20, -0.05), (99, -3.0)]})
+    opd.score_chain(teacher, "http://teacher", "Qwen/Qwen3.5-27B", chain, top_k=2, context=context)
+    # The teacher sees the skill inside the system message, right before it closes ...
+    assert teacher.bodies[0]["prompt"] == [1, 2, 500, 501, 502, 3, *ids[3:]]
+    # ... while the trained sequence, its positions and behaviour logprobs are still exactly the engine's.
+    assert chain.ids == ids == turns[-1].prompt_token_ids + turns[-1].completion_token_ids
+    assert chain.positions == positions and chain.reasoning == reasoning and chain.behaviour == behaviour
+    assert [chain.ids[p] for p in chain.positions] == [20, 21, IM_END, 40, 41, IM_END]
+    # Each trained token's teacher logprob is read at its shifted position.
+    assert chain.teacher[0] == -0.05 and chain.teacher[1:] == [-2.5] * 5
+    assert chain.teacher_top[0] == [(20, -0.05), (99, -3.0)]
+    assert len(chain.teacher_reasoning) == len(chain.reasoning)
+
+
+def test_without_a_context_the_teacher_view_is_the_chain():
+    assert opd.teacher_view([1, 2, 3, 4], None) == ([1, 2, 3, 4], 0, 0)
+    assert opd.teacher_view([1, 2, 3, 4], skill_context(())) == ([1, 2, 3, 4], 0, 0)
+
+
+def test_the_teacher_context_needs_a_system_message_before_every_scored_token():
+    with pytest.raises(ValueError, match="system message"):
+        opd.teacher_view([2, 3, 4], skill_context())  # no system message first
+    with pytest.raises(ValueError, match="never closed"):
+        opd.teacher_view([1, 2, 4], skill_context())
+    with pytest.raises(ValueError, match="before the teacher context"):
+        opd.teacher_positions(5, 3, [4, 6])
+
+
 def test_prompt_logprobs_must_cover_every_token():
     with pytest.raises(ValueError):
         opd.parse_prompt_logprobs([None, {"5": {"logprob": -1.0}}], [1, 2, 3], [1], 0)
@@ -287,6 +329,24 @@ def test_qwen35_teacher_and_student_share_the_tokenizer_and_the_mask_finds_the_t
     assert student.decode(completion[split:]).strip() == "The answer.<|im_end|>"
 
 
+def test_qwen35_skill_context_lands_inside_the_system_message():
+    from pathlib import Path
+
+    tokenizer = qwen_tokenizer("Qwen/Qwen3.5-4B")
+    skill = Path(__file__).resolve().parents[1] / "examples" / "hf-hub-qa" / "skills" / "hf-cli" / "SKILL.md"
+    context = opd.load_teacher_context(tokenizer, str(skill))
+    messages = [{"role": "system", "content": "You are an agent."}, {"role": "user", "content": "Who wrote it?"}]
+    prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=True, return_dict=False)
+    completion = tokenizer.encode("Checking.\n</think>\n\nThe answer.<|im_end|>", add_special_tokens=False)
+    ids = list(prompt) + completion
+    view, at, shift = opd.teacher_view(ids, context)
+    assert shift == len(context.ids) and view[at + shift :] == ids[at:] and view[:at] == ids[:at]
+    text = tokenizer.decode(view[: at + shift + 1])
+    assert text.startswith("<|im_start|>system\nYou are an agent.") and text.endswith("<|im_end|>")
+    assert "hf models info" in text and "Skill file hf-cli/SKILL.md" in text
+    assert tokenizer.decode(view[len(prompt) + shift :]) == tokenizer.decode(completion)
+
+
 # ------------------------------------------------------------------ the pipeline's job (dry run, no network)
 
 
@@ -313,3 +373,21 @@ def test_opd_job_from_the_run_toml():
     assert "openenv==0.14.0" in command and "transformers==5.14.1" in command and "peft==0.20.0" in command
     assert pipeline.eval_models(run) == {"opd": f"Qwen/Qwen3.5-4B+{run.repo('opd-lora')}"}
     assert ("opd-rollouts", "opd-rollouts-raw") == pipeline.EPISODE_REPOS["opd"]
+
+
+def test_opd_skill_job_passes_the_teacher_context():
+    from pathlib import Path
+
+    from agent_distill import pipeline
+    from agent_distill.config import load_run
+
+    root = Path(__file__).resolve().parents[1] / "examples" / "hf-hub-qa"
+    run = pipeline.make_run(load_run(root / "run-opd-skill-27b.toml"))
+    (job,) = pipeline.opd_jobs(run, "REV")
+    assert "--teacher-context-file /work/task/skills/hf-cli/SKILL.md" in job.command
+    (first,) = pipeline.opd_jobs(pipeline.make_run(load_run(root / "run-opd-27b.toml")), "REV")
+    assert "--teacher-context-file" not in first.command
+    # The teacher signal is the only change from run 1: the same start, prompts, seed and arguments.
+    strip = {"--teacher-context-file", "/work/task/skills/hf-cli/SKILL.md"}
+    words = [w.replace("opd-skill-27b", "opd-27b") for w in job.command.split() if w not in strip]
+    assert words == first.command.split()

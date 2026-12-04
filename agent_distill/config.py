@@ -416,6 +416,7 @@ class OPDRun:
     teacher_model: str = ""  # the teacher served locally (default: the run's teacher profile's `model`)
     tasks: list[str] = field(default_factory=list)  # task files whose train rows prompt rollouts (default: the run's)
     shares: list[float] = field(default_factory=list)  # share of each round's episodes per task (default: even)
+    teacher_context: str = ""  # a file of the task folder only the teacher sees, in its system message (a SKILL.md)
     flavor: str = "h200x2"  # GPU 0: the teacher's vLLM; GPU 1: the trainer and the student's vLLM
     timeout: str = "6h"
     deps: list[str] = field(default_factory=list)  # default: pipeline.OPD_DEPS
