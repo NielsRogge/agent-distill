@@ -29,5 +29,5 @@ concurrency = 4  # anonymous MCP rate limits
 
 [budget]
 traces_usd = 10  # ~270 episodes; the CLI twin's 27B run spent $8.28 (221 accepted rows); MCP episodes are shorter
-judge_usd = 6   # ~270 Gemini 4 Hydrogen calls at ~$0.017
+judge_usd = 8   # ~340 Gemini 4 Hydrogen calls at ~$0.017 (pilot: 14 episodes per 10 rows; $4 per shard)
 gpu_usd = 0
