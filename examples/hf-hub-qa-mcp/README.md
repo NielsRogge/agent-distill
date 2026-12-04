@@ -402,10 +402,45 @@ To test whether MCP's typed JSON tools avoid the open-ended confabulation drop s
 - **MCP avoids CLI's mixed-SFT confabulation collapse without trace rewriting:** MCP Base (`35/51 = 68.6%`) already starts +7.8pp above CLI Base (`31/51`, paired `+14/-10`, `p = 0.54`), and both MCP Factoid Recipe (a)-599 and MCP Mixed SFT hold **36/51 (70.6%)** (`+11/-11`, `p = 1.0`). Adding open-ended traces boosts live `reference` retrieval from `13/17 (0.831)` to **16/18 (0.922)** while keeping `364/377 (96.6%)` factual (`0` limit hits, `2.34` MCP calls/ep, `0.11` errors/ep; vs MCP Recipe (a)-599 `+3/-9`, `p = 0.15`).
 - **CLI catches up completely once its open-ended teacher traces are strictly tool-grounded:** Follow-up 2 on CLI matches MCP Mixed on both `judged.py` (`36/51` vs `36/51`, `+9/-9`, `p = 1.0`) and `hf-hub-facts-v2` (`366/377` vs `364/377`, `+11/-9`, `p = 0.82`), with MCP still requiring ~3× fewer tool calls (median 2 vs 7 on `judged.py`, 2 vs 4 on facts).
 
+### Open-ended baseline on the reliable setup, HF MCP server 0.5.x (`judged_v05.py`, `run-repeated-judged-base.toml`)
+
+On 2026-12-04 the anonymous HF MCP server moved from 0.4.39 to 0.5.3/0.5.4. `hub_repo_search` is gone; discovery
+(search by query or tag, trending listings, paper search) moved into `hf_fs` (`search`, `ls hf://models/trending`).
+`judged.py` keeps its 0.4.39 snapshot, so it refuses to run now (`McpDrift`), but its published results stay
+reproducible as records. `judged_v05.py` pins the new tool list (`mcp-tools-v05.json`) and exposes `hf_fs` +
+`hub_repo_details` (`hf_whoami` hidden). It uses a system prompt naming them (`system_prompt_v05.txt`) and
+`judged_rubrics.py` unchanged. **Results on the two servers do not compare directly:** the tools differ.
+
+The untrained Qwen3.5-4B (`qwen3.5-4b-think`, no adapter) on the reliable setup of the CLI's #43: 51 `seed` + 153
+held-out `test` questions, 2 episodes each (408), 600 s, 20 calls, Gemini judge, `pi@1.6.0`, vLLM 0.34.0, one A100,
+4 concurrent episodes (anonymous MCP rate limits). Mean per-question pass rate with 95% bootstrap CI
+(`analyze_repeated.py`), compared with the CLI twin's runs on the same questions:
+
+| Model (Qwen3.5, thinking on) | All 204 | Seed 51 | Test 153 | Mean / median calls | Attempts disagree |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **MCP 0.5.x base 4B** ([eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-base-hf-hub-qa-mcp-v05-judged-repeated-pi-160-eval)) | **63.2%** [57.6, 68.9] | 66.7% [55.9, 77.5] | 62.1% [55.2, 68.6] | 6.7 / 3 | 26% |
+| CLI base 4B | 62.7% [57.4, 67.9] | 60.8% [50.0, 71.6] | 63.4% [57.2, 69.3] | 7.3 / 5 | 32% |
+| CLI best student 4B (mixed-27b, #44) | 78.7% [74.0, 83.1] | 80.4% | 78.1% | 5.9 / 4 | 25% |
+| CLI teacher Qwen3.5-27B | 84.9% [81.0, 88.6] | 90.2% | 83.1% | | 22% |
+
+- **MCP base = CLI base:** paired diff +0.5pp [-6.1, +7.1] (58 wins / 54 losses, p = 0.94). The earlier +7.8pp MCP
+  lead (35/51 vs 31/51 on 0.4.39, one attempt) was within noise. The best CLI student is +15.4pp above the MCP base
+  [+9.1, +22.1] (p < 0.001), and the 27B teacher is +21.7pp above it.
+- **Failure reasons** (408 episodes, 150 failed; an episode can have several): judge quality 77, reference miss 51,
+  grounded gate 39, call limit 20, timeout 6, output limit 2. CLI base: judge quality 86, call limit 42, reference
+  miss 38, grounded 8.
+- **Tool formatting is the main failure on the new server:** 846 `hf_fs` calls (31% of all calls) were rejected by
+  schema validation because the 4B passed each `operations` item as a JSON string instead of an object. 92 episodes
+  (23%) hit it. They pass 43.5% of the time with 16.7 calls on average and account for 15 of the 20 call-limit hits.
+  The other 316 episodes pass 69.0% with 3.8 calls. A further 21 calls named non-existent tools (`hf_repo_details`).
+  Distillation on correctly formatted teacher traces should fix these errors. Fixing them alone would bring the base
+  to roughly 69%, still well below the CLI student.
+
 ## Task, MCP setup, and rubrics
 
 - **Pinned, read-only MCP tools:** connects anonymously (no `Authorization` header, no HF token) to `https://huggingface.co/mcp` (server `0.4.39`) via [Pi's built-in MCP support](https://docs.pi.dev/latest/mcp) (`--no-extensions -e builtin:mcp`). <!-- pragma: allowlist secret -->
   - Only `hub_repo_search`, `hub_repo_details`, and `hf_fs` are exposed (`exposure: "hidden"` by default; no `bash`, `read`, `write`, `edit`, `hf_whoami`, or codemode).
+  - Server 0.5.x (since 2026-12-04) dropped `hub_repo_search`; `judged_v05.py` pins its tool list in [`mcp-tools-v05.json`](mcp-tools-v05.json) (`hf_fs` + `hub_repo_details`). The tasks below still pin 0.4.39 and refuse to run until they get a 0.5.x variant.
   - Full tool schemas and sha256 are frozen in [`mcp-tools.json`](mcp-tools.json). Every episode stage verifies `tools/list` against this snapshot and refuses to start on drift unless `--allow-mcp-drift` is passed.
   - Agents run as unprivileged UIDs with no Hub credentials.
 - **Dataset (`questions_v2.py`):** [`agent-distillation-hf/hf-hub-facts-v2`](https://huggingface.co/datasets/agent-distillation-hf/hf-hub-facts-v2) (1,162 train / 149 validation / 377 test, frozen 2026-11-25). Splits are entity-disjoint and every row passes oracle, no-op, and canary checks. Single-hop v1 (`agent-distillation-hf/hf-hub-facts`) was retired after base Qwen3.5-4B scored 96.1% on validation. <!-- pragma: allowlist secret -->
@@ -430,6 +465,9 @@ uv run distill run examples/hf-hub-qa-mcp/run-think-judged-baselines.toml --dry-
 uv run distill run examples/hf-hub-qa-mcp/run-think-open-ended-traces.toml --dry-run
 uv run distill run examples/hf-hub-qa-mcp/run-think-mixed.toml --dry-run
 uv run distill run examples/hf-hub-qa-mcp/run-think-mixed-judged.toml --dry-run
+
+# Open-ended base on the reliable setup (seed + test, 2 attempts) on HF MCP server 0.5.x (judged_v05.py)
+uv run distill run examples/hf-hub-qa-mcp/run-repeated-judged-base.toml --dry-run
 
 # End-to-end smoke check (8 traces, 2 SFT steps, 5-row eval)
 uv run distill smoke examples/hf-hub-qa-mcp/run.toml \
