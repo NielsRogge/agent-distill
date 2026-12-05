@@ -1,5 +1,5 @@
 # GLM-5.3 -> Qwen3.5-4B on dataset v2, url-extraction style, retrained on the repaired trace set: 1,719 accepted traces
-# (run-glm53-v2-teacher-unquoted.toml) instead of 1,271. Everything else is run-qwen35-4b-v2-glm53.toml's (#51): the
+# (run-glm53-v2-teacher-unquoted.toml) instead of 1,271. Everything else is #51's (run-qwen35-4b-v2-glm53.toml), but see [grpo]: the
 # `qwen3.5-4b` profile (thinking on, no reasoning parser, leaks counted), SFT one epoch, the difficulty probe (600
 # train rows x 4 attempts) and GRPO v3 (probe-qualified pool, tier 7 excluded, tiers 0 and 2-6 drawn twice, lr 2e-5,
 # 150 steps), evaluated on test_hard (175 papers, 269 fields, 180 s, 15 tool calls).
