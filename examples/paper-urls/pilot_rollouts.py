@@ -20,10 +20,17 @@ MARK = "[rollout] "
 
 
 def read(path: Path) -> list[dict[str, Any]]:
-    rollouts = []
+    """Every summary in a job log. Rollouts finish in parallel threads, so another thread's output can land on the same
+    line: decode the one JSON object after each marker and skip a summary another write cut through (counted)."""
+    decoder, rollouts, mangled = json.JSONDecoder(), [], 0
     for line in path.read_text(errors="replace").splitlines():
-        if MARK in line:
-            rollouts.append(json.loads(line.split(MARK, 1)[1]))
+        for chunk in line.split(MARK)[1:]:
+            try:
+                rollouts.append(decoder.raw_decode(chunk.lstrip())[0])
+            except json.JSONDecodeError:
+                mangled += 1
+    if mangled:
+        print(f"{path}: skipped {mangled} interleaved summaries")
     return rollouts
 
 
