@@ -46,8 +46,10 @@ def summarize(rollouts: list[dict[str, Any]]) -> dict[str, float]:
         "call_limit": sum(r["tool_calls"] >= 15 for r in scored) / n,
         "seconds": sum(r.get("seconds") or 0.0 for r in scored) / n,
         # GRPO rollouts run with tool_choice "auto" (stages.grpo.UnconstrainedToolChoice), evaluation with OpenCode's
-        # forced choice: an untrained policy often answers in prose instead of submitting, which scores as no answer.
-        "no_answer": sum("structured output" in (r.get("failure") or "") for r in scored) / n,
+        # forced choice: the policy may end with a JSON message instead of calling StructuredOutput. OpenCode reports
+        # "did not produce structured output"; the reader still recovers a JSON answer (answer_mode "final_json"), and
+        # the skipped StructuredOutput call is one tool call fewer.
+        "prose": sum("structured output" in (r.get("failure") or "") for r in scored) / n,
     }
 
 
@@ -56,7 +58,7 @@ def main() -> None:
     parser.add_argument("logs", nargs="+", help="NAME=LOGFILE")
     parser.add_argument("--windows", type=int, default=3, help="Consecutive windows of rollouts per run")
     args = parser.parse_args()
-    print("| Run | Window | Rollouts | Field acc. | All correct | Passed | No answer | Tool calls | Call limit | "
+    print("| Run | Window | Rollouts | Field acc. | All correct | Passed | Prose answer | Tool calls | Call limit | "
           "Seconds |")  # fmt: skip
     print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for item in args.logs:
@@ -73,7 +75,7 @@ def main() -> None:
                 continue
             s = summarize(chunk)
             print(f"| {name} | {label} | {s['rollouts']} | {100 * s['accuracy']:.1f}% | "
-                  f"{100 * s['all_correct']:.1f}% | {100 * s['passed']:.1f}% | {100 * s['no_answer']:.1f}% | "
+                  f"{100 * s['all_correct']:.1f}% | {100 * s['passed']:.1f}% | {100 * s['prose']:.1f}% | "
                   f"{s['calls']:.1f} | "
                   f"{100 * s['call_limit']:.1f}% | {s['seconds']:.0f} |")  # fmt: skip
 
