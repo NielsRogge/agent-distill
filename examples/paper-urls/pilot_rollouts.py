@@ -1,8 +1,9 @@
 """Compare GRPO runs from their rollout summaries (the `[rollout] {...}` lines `stages.grpo` logs, one per rollout).
 
-Each rollout's summary holds its row id, train reward, scores, tool calls and seconds, never its trajectory. Reports,
-per run and per window of consecutive rollouts (in completion order), field accuracy (`url_correctness`), the
-fully-correct rate, mean tool calls, call-limit hits and seconds: what the call-economy weight pilot compares.
+Each rollout's summary holds its row id, train reward, scores, tool calls and seconds, never its trajectory, and why it
+was dropped (an infrastructure failure, e.g. an upstream model error) when it was not trained on. Reports, per run and
+per window of consecutive trained rollouts (in completion order), field accuracy (`url_correctness`), the fully-correct
+rate, mean tool calls, call-limit hits and seconds, plus the dropped count: what the call-economy weight pilot compares.
 
     hf jobs logs --namespace huggingface JOB_ID > w20.log
     uv run python examples/paper-urls/pilot_rollouts.py w20=w20.log w40=w40.log --windows 3
@@ -49,7 +50,9 @@ def main() -> None:
     print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
     for item in args.logs:
         name, _, path = item.partition("=")
-        rollouts = read(Path(path))
+        everything = read(Path(path))
+        rollouts = [r for r in everything if not r.get("dropped")]
+        print(f"| {name} | dropped | {len(everything) - len(rollouts)} | | | | | | |")
         size = max(1, -(-len(rollouts) // args.windows))
         chunks = [("all", rollouts)] + [
             (f"{i + 1}/{args.windows}", rollouts[i * size : (i + 1) * size]) for i in range(args.windows)

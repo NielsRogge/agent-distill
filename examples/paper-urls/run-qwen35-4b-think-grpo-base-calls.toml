@@ -31,8 +31,12 @@ timeout = "150m"
 
 [grpo]
 start = "Qwen/Qwen3.5-4B"  # no SFT: probe, GRPO and the merge start from the untrained student
+# --max-staleness 8 (TRL's default 4, as in #51): TRL unloads a policy adapter max_staleness + 1 syncs after loading it;
+# at ~30 s per step that was ~150 s, shorter than a 180 s episode, so long episodes' later requests got a 404 and ended
+# with no answer (30-45% of the first pilots' rollouts). 8 keeps every adapter ~270 s, and the stage now drops any
+# rollout with an upstream model error instead of training on it as a 0.
 args = ["--learning-rate", "2e-5", "--max-steps", "150", "--exclude-tiers", "7",
-        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--allow-small-pool"]
+        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--allow-small-pool", "--max-staleness", "8"]
 timeout = "150m"  # #51's thinking GRPO: 1 h 13 min for 150 steps on 2x H200
 
 [eval]

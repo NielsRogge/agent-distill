@@ -186,4 +186,32 @@ def test_rollout_summary_is_slim():
     result = SimpleNamespace(reward=1.0, passed=True, scores={"url_correctness": 1.0})
     summary = rollout_summary("123", episode, result)
     assert summary == {"row_id": "123", "reward": 1.0, "passed": True, "scores": {"url_correctness": 1.0},
-                       "tool_calls": 4, "seconds": 31.2, "failure": None}  # fmt: skip
+                       "tool_calls": 4, "seconds": 31.2, "failure": None, "dropped": None}  # fmt: skip
+
+
+def test_rollout_with_an_upstream_error_is_dropped_not_scored(capsys):
+    # A request the capture proxy could not serve (e.g. a 404 for a policy adapter TRL already unloaded) ends the
+    # episode with no answer: the rollout is unscorable (reward None), never a 0 the policy is trained on.
+    from types import SimpleNamespace
+
+    from agent_distill.stages import grpo
+
+    registry = {"s1": SimpleNamespace(upstream_errors=0), "s2": SimpleNamespace(upstream_errors=2)}
+    factory = SimpleNamespace(task=SimpleNamespace(row_id=lambda row: row["id"]),
+                              capture=SimpleNamespace(registry=SimpleNamespace(get=registry.get)))  # fmt: skip
+    outcomes = {}
+    for capture_id in registry:
+        session = grpo.HarnessCaptureSession(factory, {"id": capture_id}, "e")
+
+        async def run(session=session, capture_id=capture_id):
+            session.capture_id = capture_id
+            session.episode = SimpleNamespace(tool_calls=3, elapsed_seconds=10.0, failure=None)
+            session.result = SimpleNamespace(reward=0.0, passed=False, scores={"url_correctness": 0.0})
+
+        session._run = run
+        session.fetch_training_trace = lambda: None
+        outcomes[capture_id] = session.wait_for_completion()
+        assert session.failure is None if capture_id == "s1" else session.failure.startswith("infrastructure:")
+    assert outcomes == {"s1": 0, "s2": 1}
+    lines = [json.loads(line.split("[rollout] ", 1)[1]) for line in capsys.readouterr().out.splitlines()]
+    assert [line["dropped"] is None for line in lines] == [True, False]
