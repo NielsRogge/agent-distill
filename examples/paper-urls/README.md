@@ -56,7 +56,7 @@ Field accuracy (95% paper-level bootstrap interval), papers with every field cor
 | **LFM3-1.7B** | | | |
 | base | 49.1% (40.9–57.2) | 74 | 8.5 |
 | GLM-5.3 SFT (recipe (a)) | 68.0% (60.2–75.8) | 107 | 6.5 |
-| GLM-5.3 SFT + GRPO (recipe (a)) | LFM3_GRPO_ROW |
+| GLM-5.3 SFT + GRPO (recipe (a)) | 68.8% (61.0–76.6) | 111 | 6.4 |
 
 Paired tests on the same 175 papers: difference in correct fields per paper (paired bootstrap 95% interval, two-sided sign-flip permutation p), and exact McNemar on papers with every field correct.
 
@@ -74,7 +74,9 @@ Paired tests on the same 175 papers: difference in correct fields per paper (pai
 | thinking arm SFT + GRPO vs GLM-5.2 SFT + GRPO v3 | 81.8% / 78.1% | +0.06 (−0.03 to +0.15) | 0.27 | 28 / 19 (0.24) |
 | thinking arm SFT + GRPO vs GLM-5.3 teacher | 81.8% / 74.7% | +0.11 (+0.01 to +0.21) | 0.04 | 26 / 18 (0.29) |
 | LFM3: SFT vs base | 68.0% / 49.1% | +0.29 (+0.18 to +0.40) | 5e-5 | 45 / 12 (1e-5) |
-| LFM3_GRPO_PAIRS |
+| LFM3: SFT + GRPO vs base | 68.8% / 49.1% | +0.30 (+0.20 to +0.41) | 5e-5 | 46 / 9 (4e-7) |
+| LFM3: SFT + GRPO vs SFT | 68.8% / 68.0% | +0.01 (−0.09 to +0.11) | 0.91 | 24 / 20 (0.65) |
+| LFM3 SFT + GRPO vs GLM-5.2 SFT + GRPO v3 (4B) | 68.8% / 78.1% | −0.14 (−0.25 to −0.03) | 0.01 | 22 / 33 (0.18) |
 | GLM-5.3 teacher, unquoted (diagnostic) vs GLM-5.2 SFT + GRPO v3 | 85.1% / 78.1% | +0.11 (+0.03 to +0.19) | 0.02 | 33 / 16 (0.02) |
 
 ### v1 test / validation (extras)
@@ -92,9 +94,9 @@ The first 50 fully scoreable rows of test and validation (42 + 50 papers, 184 fi
 | **GLM-5.3 SFT + GRPO, url-extraction style** | **89.3%** | **89.0%** | **89.1% (84.2–93.5)** | **3.2** |
 | LFM3-1.7B base | 53.6% | 61.0% | 57.6% (49.5–66.3) | 6.9 |
 | LFM3-1.7B GLM-5.3 SFT (recipe (a)) | 83.3% | 83.0% | 83.2% (77.2–88.6) | 4.0 |
-| LFM3_GRPO_V1_ROW |
+| LFM3-1.7B GLM-5.3 SFT + GRPO | 78.6% | 85.0% | 82.1% (76.1–87.5) | 4.0 |
 
-Pooled paired tests: url-extraction-style SFT + GRPO vs base +0.34 fields per paper (p = 1e-4; exact 23 / 0, McNemar p = 2e-7), vs its SFT +0.09 (p = 0.17), vs GLM-5.2 SFT v2 + GRPO v2 +0.12 (p = 0.11); LFM3 SFT vs base +0.51 (p = 5e-5; exact 27 / 2, p = 2e-6), vs GLM-5.2 SFT v2 −0.03 (p = 0.75). The 89.1% pooled equals url-extraction's published GLM-5.2 SFT + GRPO (84.5% test, 93.0% validation).
+Pooled paired tests: url-extraction-style SFT + GRPO vs base +0.34 fields per paper (p = 1e-4; exact 23 / 0, McNemar p = 2e-7), vs its SFT +0.09 (p = 0.17), vs GLM-5.2 SFT v2 + GRPO v2 +0.12 (p = 0.11); LFM3 SFT vs base +0.51 (p = 5e-5; exact 27 / 2, p = 2e-6), vs GLM-5.2 SFT v2 −0.03 (p = 0.75); LFM3 SFT + GRPO vs base +0.49 (p = 5e-5), vs its SFT −0.02 (p = 0.85). The 89.1% pooled equals url-extraction's published GLM-5.2 SFT + GRPO (84.5% test, 93.0% validation).
 
 ### Findings
 
@@ -102,7 +104,7 @@ Pooled paired tests: url-extraction-style SFT + GRPO vs base +0.34 fields per pa
 - **Serving decides most of the 4B's score.** Qwen3.5-4B with thinking on *and* the `qwen3` reasoning parser scores 81.4% on `test_hard` with no training, 17–18 points above the same weights served as url-extraction did (64.7%, reasoning leaked into 72 of 175 episodes' visible text) or with thinking off (63.2%). The profiles also differ in output tokens per turn (8,192 vs 1,024) and evaluation sampling, so the gap measures the serving setup as a whole, not thinking alone.
 - **SFT on GLM-5.3 traces does not help on `test_hard`, GRPO does.** Both 4B SFTs land at the base of their serving mode or below (66.5%, 63.6%), while on v1 test/validation the same url-extraction-style SFT gains 12.5 points (84.8%). The accepted traces are mostly easy papers: tier 1 is 64% of them, and tier 0 (30 of `test_hard`'s papers) has 16 accepted traces out of 162 rows (10%). The thinking SFT also learned the teacher's long searches: 49 of 175 episodes time out (mean 115 s per episode, against 59 s for base-think). GRPO on the probe-qualified, hard-weighted pool recovers 6.4 points (url-extraction style, 4.6 tool calls) and 18.2 points (thinking, back to base-think).
 - **Best student: Qwen3.5-4B thinking, SFT + GRPO, 81.8% on `test_hard`.** It beats the url-extraction-style arm trained on the same traces (p = 0.004) and the strict GLM-5.3 teacher (p = 0.04), and is level with url-extraction's GLM-5.2 student (78.1%, p = 0.27) and teacher (81.8%). It is not better than its own untrained base-think (81.4%, p = 1.0): on this benchmark the distillation recipe recovers what SFT took away rather than adding to the thinking model.
-- **LFM3-1.7B gains most from SFT:** +19 points on `test_hard` (49.1% → 68.0%) and +25.6 on v1 (57.6% → 83.2%, level with the 4B GLM-5.2 SFT v2, p = 0.75). LFM3_GRPO_FINDING
+- **LFM3-1.7B gains most from SFT:** +19 points on `test_hard` (49.1% → 68.0%) and +25.6 on v1 (57.6% → 83.2%, level with the 4B GLM-5.2 SFT v2, p = 0.75). Its 35-step KL-anchored GRPO on a 397-row probe pool adds nothing measurable (68.8% on `test_hard`, +0.8 points over SFT, p = 0.91; 82.1% on v1, p = 0.85); with ~8 minutes per step on 2× A10G it saw 140 prompts, against 300 for the Qwen arms.
 
 ### Runs and cost
 
@@ -118,7 +120,7 @@ All in `agent-distillation-hf`. Models are public; evaluation datasets are publi
 - Teacher traces (URL extraction collection): [`paper-urls-v2-glm-53-opencode-124-traces`](https://huggingface.co/datasets/agent-distillation-hf/paper-urls-v2-glm-53-opencode-124-traces); teacher evaluations: [`paper-urls-v2-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/paper-urls-v2-glm-53-opencode-124-eval) (`test_hard`), [`paper-urls-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/paper-urls-glm-53-opencode-124-eval) (v1 test/validation).
 - Qwen3.5-4B, url-extraction style ([URL extraction · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/url-extraction-qwen35-6b0a9ecc13450a8df1855048)): [`-lora`](https://huggingface.co/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-opencode-124-lora), [`-sft-merged`](https://huggingface.co/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-opencode-124-sft-merged), [`-grpo-lora`](https://huggingface.co/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-opencode-124-grpo-lora), [`-grpo-merged`](https://huggingface.co/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-opencode-124-grpo-merged); evaluations [`qwen35-4b-paper-urls-v2-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-opencode-124-eval) (`test_hard`, with the GLM-5.2 students' re-runs and the probe) and [`qwen35-4b-paper-urls-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-paper-urls-glm-53-opencode-124-eval) (v1).
 - Qwen3.5-4B, thinking (URL extraction · Qwen3.5): [`-lora`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-lora), [`-sft-merged`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-sft-merged), [`-grpo-lora`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-grpo-lora), [`-grpo-merged`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-grpo-merged); evaluations [`qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-eval) (base-think, base-nothink, SFT, SFT + GRPO, probe).
-- LFM3-1.7B ([URL extraction · LFM3](https://huggingface.co/collections/agent-distillation-hf/url-extraction-lfm3-6b12e0a720b3495ae8bed7c8), new): [`-lora`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-lora), [`-sft-merged`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-sft-merged), [`-grpo-lora`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-grpo-lora), LFM3_GRPO_MERGED; evaluations [`lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-eval) (`test_hard`, probe) and [`lfm3-17b-think-sft-paper-urls-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-glm-53-opencode-124-eval) (v1).
+- LFM3-1.7B ([URL extraction · LFM3](https://huggingface.co/collections/agent-distillation-hf/url-extraction-lfm3-6b12e0a720b3495ae8bed7c8), new): [`-lora`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-lora), [`-sft-merged`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-sft-merged), [`-grpo-lora`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-grpo-lora), [`-grpo-merged`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-grpo-merged); evaluations [`lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-eval) (`test_hard`, probe) and [`lfm3-17b-think-sft-paper-urls-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-glm-53-opencode-124-eval) (v1).
 
 ## Task and rubrics
 
