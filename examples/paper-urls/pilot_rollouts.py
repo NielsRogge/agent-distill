@@ -59,8 +59,8 @@ def main() -> None:
                 continue
             s = summarize(chunk)
             print(f"| {name} | {label} | {s['rollouts']} | {100 * s['accuracy']:.1f}% | "
-                  f"{100 * s['all_correct']:.1f}% | {100 * s['passed']:.1f}% | {s['calls']:.1f} | {100 * s['call_limit']:.1f}% | "
-                  f"{s['seconds']:.0f} |")  # fmt: skip
+                  f"{100 * s['all_correct']:.1f}% | {100 * s['passed']:.1f}% | {s['calls']:.1f} | "
+                  f"{100 * s['call_limit']:.1f}% | {s['seconds']:.0f} |")  # fmt: skip
 
 
 if __name__ == "__main__":
