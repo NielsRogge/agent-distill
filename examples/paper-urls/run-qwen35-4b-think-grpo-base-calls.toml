@@ -36,7 +36,10 @@ start = "Qwen/Qwen3.5-4B"  # no SFT: probe, GRPO and the merge start from the un
 # with no answer (30-45% of the first pilots' rollouts). 8 keeps every adapter ~270 s, and the stage now drops any
 # rollout with an upstream model error instead of training on it as a 0.
 args = ["--learning-rate", "2e-5", "--max-steps", "150", "--exclude-tiers", "7",
-        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--allow-small-pool", "--max-staleness", "8"]
+        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--allow-small-pool", "--max-staleness", "8",
+        "--max-concurrent-rollouts", "24"]
+# 24 concurrent rollouts (the profile's 32 in #51): with 32 OpenCode agents running, 2 of 5 jobs of this run died at
+# the first training step when triton could not spawn ptxas (BlockingIOError, EAGAIN: the job's process limit).
 timeout = "150m"  # #51's thinking GRPO: 1 h 13 min for 150 steps on 2x H200
 
 [eval]
