@@ -34,8 +34,10 @@ sample = 600  # as the other arm
 timeout = "4h"
 
 [grpo]
+# The probe qualified 215 rows (214 outside tier 7): 150 steps x 2 prompts draw 300, so rows repeat (~1.4 draws each).
+# Same steps as the url-extraction-style arm, so the two 4B arms differ only in the recipe.
 args = ["--learning-rate", "2e-5", "--max-steps", "150", "--exclude-tiers", "7",
-        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2"]
+        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--allow-small-pool"]
 timeout = "4h"
 
 [eval]
