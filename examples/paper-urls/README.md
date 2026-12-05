@@ -105,6 +105,7 @@ Pooled paired tests: url-extraction-style SFT + GRPO vs base +0.34 fields per pa
 - **SFT on GLM-5.3 traces does not help on `test_hard`, GRPO does.** Both 4B SFTs land at the base of their serving mode or below (66.5%, 63.6%), while on v1 test/validation the same url-extraction-style SFT gains 12.5 points (84.8%). The accepted traces are mostly easy papers: tier 1 is 64% of them, and tier 0 (30 of `test_hard`'s papers) has 16 accepted traces out of 162 rows (10%). The thinking SFT also learned the teacher's long searches: 49 of 175 episodes time out (mean 115 s per episode, against 59 s for base-think). GRPO on the probe-qualified, hard-weighted pool recovers 6.4 points (url-extraction style, 4.6 tool calls) and 18.2 points (thinking, back to base-think).
 - **Best student: Qwen3.5-4B thinking, SFT + GRPO, 81.8% on `test_hard`.** It beats the url-extraction-style arm trained on the same traces (p = 0.004) and the strict GLM-5.3 teacher (p = 0.04), and is level with url-extraction's GLM-5.2 student (78.1%, p = 0.27) and teacher (81.8%). It is not better than its own untrained base-think (81.4%, p = 1.0): on this benchmark the distillation recipe recovers what SFT took away rather than adding to the thinking model.
 - **LFM3-1.7B gains most from SFT:** +19 points on `test_hard` (49.1% → 68.0%) and +25.6 on v1 (57.6% → 83.2%, level with the 4B GLM-5.2 SFT v2, p = 0.75). Its 35-step KL-anchored GRPO on a 397-row probe pool adds nothing measurable (68.8% on `test_hard`, +0.8 points over SFT, p = 0.91; 82.1% on v1, p = 0.85); with ~8 minutes per step on 2× A10G it saw 140 prompts, against 300 for the Qwen arms.
+- **Caveat (found later):** both Qwen GRPO runs here trained on rollouts cut short by a TRL adapter-unloading race (394 and 98 vLLM 404s in their job logs), scored 0 instead of dropped. Evaluation was unaffected, but the GRPO gains above were measured with that bias; see [A GRPO-stage bug that affected #51](#a-grpo-stage-bug-that-affected-51).
 
 ### Runs and cost
 
@@ -122,6 +123,99 @@ All in `agent-distillation-hf`. Models are public; evaluation datasets are publi
 - Qwen3.5-4B, thinking (URL extraction · Qwen3.5): [`-lora`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-lora), [`-sft-merged`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-sft-merged), [`-grpo-lora`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-grpo-lora), [`-grpo-merged`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-grpo-merged); evaluations [`qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-eval) (base-think, base-nothink, SFT, SFT + GRPO, probe).
 - LFM3-1.7B ([URL extraction · LFM3](https://huggingface.co/collections/agent-distillation-hf/url-extraction-lfm3-6b12e0a720b3495ae8bed7c8), new): [`-lora`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-lora), [`-sft-merged`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-sft-merged), [`-grpo-lora`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-grpo-lora), [`-grpo-merged`](https://huggingface.co/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-grpo-merged); evaluations [`lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-eval) (`test_hard`, probe) and [`lfm3-17b-think-sft-paper-urls-glm-53-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/lfm3-17b-think-sft-paper-urls-glm-53-opencode-124-eval) (v1).
 
+## GRPO from the untrained thinking Qwen3.5-4B (December 2026)
+
+Can GRPO alone, with no SFT step, improve base-think (Qwen3.5-4B served with thinking on and the `qwen3` reasoning parser, 81.4% on `test_hard` with no training) and cut its tool calls? In #51, SFT on GLM-5.3 traces dropped the thinking arm to 63.6%, and GRPO only won that back (81.8%). Config: `run-qwen35-4b-think-grpo-base-calls.toml`.
+
+- **Probe:** base-think on the same 600 v2 train rows as #51 (seed 0), 4 attempts each at temperature 0.8. 414 rows were solved 1–3 times (215 in #51's SFT probe). 133 were never solved and 53 always were. Episodes averaged 8.1 calls, and 18.5% hit the 15-call limit.
+- **GRPO:** starts from `Qwen/Qwen3.5-4B` (new `[grpo] start`: the probe, GRPO and the merge start from it). Same recipe as #51's arms otherwise: 150 steps, lr 2e-5, the probe's pool with tier 7 out and tiers 0 and 2–6 drawn twice, TRL async on 2× H200. Two run-specific settings: `--max-staleness 8` and 24 concurrent rollouts (see below).
+- **Efficiency term:** a `train_only` rubric, `call_economy` (`rubrics.call_economy_rubrics`, `task_v2_calls_w*.py`), scales the GRPO reward by `1 − w · tool_calls / 15`.
+  - It only shrinks rewarded episodes, so a wrong answer earns 0 however short it is. With `w < 0.5`, a fully correct episode at the call limit still outscores a half-correct one with no calls.
+  - It is neutral in evaluation, which scores exactly as `task_v2.py`. The parity tests check this, and rescoring #51's published `test_hard` records with both task files gives identical passed counts, rewards and field accuracy.
+- **Weight:** chosen on the first 50 validation rows, never on `test_hard`, which was scored once, by the final run. 30-step pilots at `w = 0.20` and `w = 0.40`:
+
+| Model (validation, 50 papers / 62 fields) | Field accuracy | Exact | Passed | Tool calls | Timeouts |
+|---|---:|---:|---:|---:|---:|
+| base-think | 96.8% | 48 | 33 | 4.8 | 0 |
+| 30-step pilot, w = 0.20 | 90.3% | 44 | 33 | 5.6 | 3 |
+| **30-step pilot, w = 0.40** | **96.8%** | 48 | **40** | **4.4** | 0 |
+
+`w = 0.40` matched base-think paper for paper with fewer calls. `w = 0.20` lost 4 papers (p = 0.125). The validation split is near the ceiling, so it rules out an accuracy cost but does not rank the weights finely.
+
+### Results on `test_hard`
+
+| Model | Field accuracy | Exact (of 175) | Passed | Tool calls | Call limit hit | Timeouts | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| base-think (no training) | 81.4% (74.3–88.1) | 135 | 68 | 9.4 | 48 | 5 | 59 |
+| #51 thinking arm: GLM-5.3 SFT + GRPO | 81.8% (75.1–88.5) | 131 | 74 | 9.3 | 49 | 4 | 59 |
+| url-extraction GLM-5.2 SFT + GRPO v3 (re-run) | 78.1% (71.7–84.4) | 122 | 110 | 4.4 | 2 | 0 | 12 |
+| **base-think + GRPO (call economy w = 0.40)** | **85.9% (79.2–92.2)** | **142** | **116** | **5.6** | **4** | 3 | 67 |
+
+Paired on the same 175 papers: correct fields per paper (paired bootstrap 95% interval, sign-flip permutation p), exact McNemar on papers with every field correct, tool calls per paper, and McNemar on `passed` (every field correct and protocol followed, including staying under the call limit).
+
+| GRPO from base-think vs | Field acc. | Δ fields / paper (95% CI), p | Exact A-only / B-only (p) | Δ tool calls / paper (95% CI), p | Passed A-only / B-only (p) |
+|---|---:|---|---|---|---|
+| base-think | 85.9% / 81.4% | +0.07 (−0.01 to +0.15), 0.13 | 20 / 13 (0.30) | −3.8 (−4.6 to −3.1), 5e-5 | 60 / 12 (8e-9) |
+| #51 thinking SFT + GRPO | 85.9% / 81.8% | +0.06 (−0.02 to +0.14), 0.17 | 22 / 11 (0.08) | −3.7 (−4.3 to −3.0), 5e-5 | 56 / 14 (4e-7) |
+| GLM-5.2 SFT + GRPO v3 | 85.9% / 78.1% | +0.12 (+0.05 to +0.19), 0.002 | 28 / 8 (0.001) | +1.2 (+0.7 to +1.7), 5e-5 | 30 / 24 (0.50) |
+
+### Findings
+
+- **GRPO from base-think cuts tool calls by 40% and does not lose accuracy.** Calls fall from 9.4 to 5.6 per paper (134 papers fewer, 18 more; p = 5e-5). Call-limit hits fall from 48 to 4, so the strict pass rate goes from 68 to 116 papers (p = 8e-9). Field accuracy rises 4.5 points to 85.9%, the best 4B student on `test_hard` so far, but that gain is not significant against base-think (p = 0.13) or #51's thinking arm (p = 0.17). It is significant against url-extraction's GLM-5.2 student (p = 0.002), which still uses fewer calls (4.4). Episodes are slightly slower than base-think's (67 s vs 59 s): fewer calls, longer turns.
+- **No SFT needed for this student.** The untrained thinking model plus probe-qualified GRPO reaches what SFT + GRPO did (81.8%) and beyond. Skipping SFT also avoids the teacher's long searches that sent #51's thinking SFT into 49 timeouts.
+- **Training and evaluation use different tool choices.** The GRPO stage rewrites OpenCode's forced `tool_choice` to `"auto"`, so the trained logprobs are the policy's own. Evaluation and the probe keep the forced choice.
+  - Starting from the untrained model, about half of the early rollouts end with a final JSON message instead of a `StructuredOutput` call. OpenCode reports "Model did not produce structured output", and the reader recovers the answer (`answer_mode = "final_json"`).
+  - The policy learned to prefer this: 91% of the last 160 rollouts did it. A skipped `StructuredOutput` call is one tool call fewer under the call-economy reward.
+  - It does not carry over to evaluation. Under the forced choice, 168 of 175 `test_hard` answers came through `StructuredOutput` and 4 as final JSON. So part of the training-rollout call reduction (5.9 → 2.9) is this format shortcut; the evaluated reduction is 9.4 → 5.6.
+- **Training-rollout trend** (`pilot_rollouts.py`, from the job log's per-rollout summaries; 800 trained rollouts in fifths): field accuracy 84% → 83% → 86% → 92% → 94%; passed 50% → 61% → 69% → 81% → 88%; tool calls 5.9 → 4.9 → 4.6 → 3.5 → 2.9.
+
+### A GRPO-stage bug that affected #51
+
+TRL's async GRPO unloads a policy adapter from vLLM `max_staleness + 1` syncs after loading it (5 with the default of 4). At ~30 s per step for the 4B that is ~150 s, shorter than a 180 s episode. A long episode's later requests then got a 404 (``The model `trl-policy-vN` does not exist``) and the episode ended with no answer.
+
+The GRPO stage only dropped rollouts whose failure it raised itself, so these were scored as policy failures (reward 0) and trained on: a hidden penalty on long episodes, independent of the reward. In the first, discarded weight pilots 30–45% of rollouts ended this way. This PR:
+
+- drops every rollout whose capture session saw an upstream model error as unscorable (`stages.grpo.upstream_errors`), and logs one slim summary per rollout with its drop reason (`[rollout] {...}`: row id, scores, tool calls, seconds; no trajectory);
+- sets `--max-staleness 8` for this run, which keeps each adapter ~270 s. 12 residual 404s remained over 150 steps, and those rollouts were dropped. In all, 25 of 825 rollouts were dropped (3%), the rest because their capture session vanished mid-episode ("unknown API key"; cause not found in OpenEnv 0.14.0).
+
+Earlier runs, from their HF Jobs logs:
+
+| Run | 404s in the log |
+|---|---:|
+| #51 thinking arm GRPO (`qwen35-4b-think-cfx-a-…-grpo-lora`, 150 steps) | 394 |
+| #51 url-extraction-style arm GRPO (`qwen35-4b-paper-urls-v2-glm-53-…-grpo-lora`) | 98 |
+| Hub QA and Hub QA MCP TRL runs (Pi harness: `qwen35-4b-hf-hub-qa-v2-glm-53-pi-160-grpo`, `…-mcp-v2-…`, `cursor-qwen35-4b-…-mixed-open-ended-grpo`) | 0 |
+| LFM3 runs (`simple` trainer, synchronous, no adapter unloading) | 0 |
+
+#51's two Qwen GRPO runs trained on an unknown number of truncated episodes scored 0 or 0.5. Their evaluated numbers stand as measured, since evaluation was unaffected. But both arms' GRPO gains may be understated (thinking arm) or partly driven by the length penalty (the url-extraction-style arm's 8.0 → 4.6 calls). Neither run logged per-rollout outcomes, so the size of the effect cannot be recovered from its logs. Re-running them with the fix would measure it.
+
+Two run-specific settings:
+- 24 concurrent rollouts instead of 32: 2 of 5 jobs at 32 died on the first training step when triton could not spawn `ptxas` (`BlockingIOError`, EAGAIN: the job's process limit).
+- `--max-staleness 8`; other TRL GRPO runs need theirs set so that (staleness + 1) × step time exceeds the episode timeout.
+
+### Runs and cost
+
+$53.34 of GPU time, billed to `huggingface`. The budget cap was $70.
+
+| Item | Cost |
+|---|---:|
+| `distill smoke` budget pilot | $2.48 |
+| Probe (4 shards on h200, 4.4 h) | $22.18 |
+| First weight pilots (404 bug, discarded) | $8.0 |
+| Corrected weight pilots (one retried after a process-limit crash) | $8.3 |
+| Validation evals | $1.4 |
+| Full GRPO (2,700 s on 2× H200; one crashed attempt, $0.93) and merge | $8.5 |
+| `test_hard` eval | $2.34 |
+
+### Artifacts
+
+In `agent-distillation-hf`, in the [URL extraction · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/url-extraction-qwen35-6b0a9ecc13450a8df1855048) collection:
+
+- Adapter: [`qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-grpo-lora`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-grpo-lora).
+- Merged checkpoint: [`-grpo-merged`](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-grpo-merged).
+- Evaluations and the probe: [`qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-eval). Labels: `grpo` (`test_hard`), `base-think`, `pilot2-w20`, `pilot2-w40` (validation), `pilot-w20` (validation, the discarded first pilot) and `probe/`.
+- The pilots' and the smoke run's adapters are in the collection as well, under `-w20-pilot…`, `-w40-pilot…` and `-smoke` names.
+
 ## Task and rubrics
 
 | File | Role |
@@ -129,9 +223,11 @@ All in `agent-distillation-hf`. Models are public; evaluation datasets are publi
 | `task_v2.py` | The same task on `paper-url-extraction-v2` (`test_hard`, every paper with a verified field scored) |
 | `task.py` | `Task` definition (prompts, `URLFindings` schema, dataset, 180 s / 15-call limits) |
 | `schema.py` | `URLFindings` Pydantic model (strict `^https?://` URLs, normalized null handling) |
-| `rubrics.py` | URL correctness, research protocol, shortcut guard (`train_only`), and tool-efficiency bonus |
+| `rubrics.py` | URL correctness, research protocol, shortcut guard (`train_only`), tool-efficiency bonus, and `call_economy_rubrics` (`train_only`) |
 | `system_prompt.txt` | Exact `url-extraction` prompt for OpenCode 1.2.4 (`system_prompt_v2.txt` for 2.3.2) |
-| `analyze_glm53.py` | Field accuracy, tool calls and paired tests of the GLM-5.3 runs (`--unquote`: the teacher's quoted-URL diagnostic) |
+| `task_v2_calls_w20.py`, `task_v2_calls_w40.py` | `task_v2.py` with the train-only `call_economy` term in the GRPO reward (weights 0.20 and 0.40) |
+| `analyze_glm53.py` | Field accuracy, tool calls, timeouts and paired tests of the GLM-5.3 runs and later `test_hard` runs (`--unquote`: the teacher's quoted-URL diagnostic) |
+| `pilot_rollouts.py` | Compares GRPO runs from the per-rollout summaries in their job logs |
 | `parity/tier1.py`, `tier2.py` | Automated Tier 1 and Tier 2 parity checks |
 | `parity/make_fixture.py` | Generates `tests/fixtures/paper_urls_published.jsonl` (12 real records checked in CI) |
 
@@ -155,6 +251,12 @@ uv run distill run examples/paper-urls/run.toml --stages eval --dry-run
 
 # End-to-end smoke run in OpenCode 2.3.2 (traces -> sft -> merge -> probe -> grpo -> eval)
 uv run distill run examples/paper-urls/run-smoke.toml --dry-run
+
+# GRPO from the untrained thinking Qwen3.5-4B with the call-economy reward (probe -> grpo -> eval on test_hard)
+uv run distill run examples/paper-urls/run-qwen35-4b-think-grpo-base-calls.toml --dry-run
+
+# Compare GRPO runs from their job logs' per-rollout summaries
+uv run python examples/paper-urls/pilot_rollouts.py w20=w20.log w40=w40.log
 
 # Base smoke evaluation in OpenCode 2.3.2
 uv run distill run examples/paper-urls/run-opencode2.toml --stages eval --dry-run

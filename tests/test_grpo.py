@@ -150,3 +150,68 @@ def test_lfm3_mixed_grpo_run_config_builds_merge_and_simple_grpo():
     assert grpo_job.flavor == "a10g-largex2" and "--trainer simple" in grpo_job.command
     assert "--beta 0.04" in grpo_job.command and "--tier-field task_tier" in grpo_job.command
     assert "--vllm-version 0.34.0" in grpo_job.command
+
+
+def test_grpo_start_runs_probe_grpo_and_merge_from_the_base_model():
+    # `[grpo] start` (GRPO with no SFT step): the probe, GRPO and the merge start from it, no SFT-traces harness check.
+    from pathlib import Path
+
+    from agent_distill import pipeline
+    from agent_distill.config import load_run
+
+    run = pipeline.make_run(load_run(Path("examples/paper-urls/run-qwen35-4b-think-grpo-base-calls.toml")))
+    assert run.config.grpo.start == "Qwen/Qwen3.5-4B" and run.config.stages == ["probe", "grpo", "eval"]
+    probes = pipeline.probe_jobs(run, "R")
+    assert len(probes) == 4 and all("--model Qwen/Qwen3.5-4B " in job.command for job in probes)
+    (grpo,) = pipeline.grpo_jobs(run, "R")
+    assert "--model Qwen/Qwen3.5-4B " in grpo.command and "--traces-repo" not in grpo.command
+    assert "--task /work/task/task_v2_calls_w40.py" in grpo.command and "sft-merged" not in grpo.command
+    assert "from Qwen/Qwen3.5-4B, no SFT" in grpo.command
+    (merge,) = pipeline.grpo_merge_jobs(run, "R")
+    assert "--base-model Qwen/Qwen3.5-4B" in merge.command
+    assert pipeline.eval_models(run)["grpo"].startswith("Qwen/Qwen3.5-4B+")
+    # Without `start`, everything still starts from the run's own SFT merge.
+    sft_run = pipeline.make_run(load_run(Path("examples/paper-urls/run-qwen35-4b-think-v2-glm53.toml")))
+    (sft_grpo,) = pipeline.grpo_jobs(sft_run, "R")
+    assert f"--model {sft_run.repo('sft-merged')} " in sft_grpo.command and "--traces-repo" in sft_grpo.command
+    assert f"--base-model {sft_run.repo('sft-merged')}" in pipeline.grpo_merge_jobs(sft_run, "R")[0].command
+
+
+def test_rollout_summary_is_slim():
+    from types import SimpleNamespace
+
+    from agent_distill.stages.grpo import rollout_summary
+
+    episode = SimpleNamespace(tool_calls=4, elapsed_seconds=31.234, failure=None, messages=["secret trajectory"])
+    result = SimpleNamespace(reward=1.0, passed=True, scores={"url_correctness": 1.0})
+    summary = rollout_summary("123", episode, result)
+    assert summary == {"row_id": "123", "reward": 1.0, "passed": True, "scores": {"url_correctness": 1.0},
+                       "tool_calls": 4, "seconds": 31.2, "failure": None, "dropped": None}  # fmt: skip
+
+
+def test_rollout_with_an_upstream_error_is_dropped_not_scored(capsys):
+    # A request the capture proxy could not serve (e.g. a 404 for a policy adapter TRL already unloaded) ends the
+    # episode with no answer: the rollout is unscorable (reward None), never a 0 the policy is trained on.
+    from types import SimpleNamespace
+
+    from agent_distill.stages import grpo
+
+    registry = {"s1": SimpleNamespace(upstream_errors=0), "s2": SimpleNamespace(upstream_errors=2)}
+    factory = SimpleNamespace(task=SimpleNamespace(row_id=lambda row: row["id"]),
+                              capture=SimpleNamespace(registry=SimpleNamespace(get=registry.get)))  # fmt: skip
+    outcomes = {}
+    for capture_id in registry:
+        session = grpo.HarnessCaptureSession(factory, {"id": capture_id}, "e")
+
+        async def run(session=session, capture_id=capture_id):
+            session.capture_id = capture_id
+            session.episode = SimpleNamespace(tool_calls=3, elapsed_seconds=10.0, failure=None)
+            session.result = SimpleNamespace(reward=0.0, passed=False, scores={"url_correctness": 0.0})
+
+        session._run = run
+        session.fetch_training_trace = lambda: None
+        outcomes[capture_id] = session.wait_for_completion()
+        assert session.failure is None if capture_id == "s1" else session.failure.startswith("infrastructure:")
+    assert outcomes == {"s1": 0, "s2": 1}
+    lines = [json.loads(line.split("[rollout] ", 1)[1]) for line in capsys.readouterr().out.splitlines()]
+    assert [line["dropped"] is None for line in lines] == [True, False]
