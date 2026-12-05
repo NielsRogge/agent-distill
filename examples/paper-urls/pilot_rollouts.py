@@ -1,0 +1,67 @@
+"""Compare GRPO runs from their rollout summaries (the `[rollout] {...}` lines `stages.grpo` logs, one per rollout).
+
+Each rollout's summary holds its row id, train reward, scores, tool calls and seconds, never its trajectory. Reports,
+per run and per window of consecutive rollouts (in completion order), field accuracy (`url_correctness`), the
+fully-correct rate, mean tool calls, call-limit hits and seconds: what the call-economy weight pilot compares.
+
+    hf jobs logs --namespace huggingface JOB_ID > w20.log
+    uv run python examples/paper-urls/pilot_rollouts.py w20=w20.log w40=w40.log --windows 3
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+MARK = "[rollout] "
+
+
+def read(path: Path) -> list[dict[str, Any]]:
+    rollouts = []
+    for line in path.read_text(errors="replace").splitlines():
+        if MARK in line:
+            rollouts.append(json.loads(line.split(MARK, 1)[1]))
+    return rollouts
+
+
+def summarize(rollouts: list[dict[str, Any]]) -> dict[str, float]:
+    scored = [r for r in rollouts if (r.get("scores") or {}).get("url_correctness") is not None]
+    n = max(1, len(scored))
+    return {
+        "rollouts": len(rollouts),
+        "accuracy": sum(r["scores"]["url_correctness"] for r in scored) / n,
+        "all_correct": sum((r["scores"].get("all_fields_correct") or 0.0) for r in scored) / n,
+        "passed": sum(bool(r.get("passed")) for r in scored) / n,
+        "calls": sum(r["tool_calls"] for r in scored) / n,
+        "call_limit": sum(r["tool_calls"] >= 15 for r in scored) / n,
+        "seconds": sum(r.get("seconds") or 0.0 for r in scored) / n,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("logs", nargs="+", help="NAME=LOGFILE")
+    parser.add_argument("--windows", type=int, default=3, help="Consecutive windows of rollouts per run")
+    args = parser.parse_args()
+    print("| Run | Window | Rollouts | Field acc. | All correct | Passed | Tool calls | Call limit | Seconds |")
+    print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+    for item in args.logs:
+        name, _, path = item.partition("=")
+        rollouts = read(Path(path))
+        size = max(1, -(-len(rollouts) // args.windows))
+        chunks = [("all", rollouts)] + [
+            (f"{i + 1}/{args.windows}", rollouts[i * size : (i + 1) * size]) for i in range(args.windows)
+        ]
+        for label, chunk in chunks:
+            if not chunk:
+                continue
+            s = summarize(chunk)
+            print(f"| {name} | {label} | {s['rollouts']} | {100 * s['accuracy']:.1f}% | "
+                  f"{100 * s['all_correct']:.1f}% | {100 * s['passed']:.1f}% | {s['calls']:.1f} | {100 * s['call_limit']:.1f}% | "
+                  f"{s['seconds']:.0f} |")  # fmt: skip
+
+
+if __name__ == "__main__":
+    main()
