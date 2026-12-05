@@ -436,6 +436,39 @@ held-out `test` questions, 2 episodes each (408), 600 s, 20 calls, Gemini judge,
   Distillation on correctly formatted teacher traces should fix these errors. Fixing them alone would bring the base
   to roughly 69%, still well below the CLI student.
 
+### mixed-27b recipe on MCP 0.5.x: no gain over the base (`run-think-mixed-grounded-27b-v05.toml`)
+
+The recipe of the best CLI student (mixed-27b, #44: 78.7%) on server 0.5.x. Recipe (a) (`qwen3.5-4b-think`,
+cross-format SFT, KL replay, 8 passes, one H200) on 738 traces:
+
+- **565 factual GLM-5.3 traces** (`port_traces_v05.py`): of the 599 accepted 0.4.39 traces, those that never called
+  `hub_repo_search` (the remaining tools' input schemas and descriptions are unchanged), with the 0.5.x system prompt.
+  The CLI recipe used 600.
+- **173 open-ended Qwen3.5-27B traces** on 0.5.x (`run-qwen35-27b-open-ended-traces-v05.toml`: 206/240 questions
+  accepted, $4.58 teacher), at most 12 calls, rewritten to be strictly tool-grounded (`rewrite_grounded_traces.py
+  --task examples/hf-hub-qa-mcp/open_ended_v05.py --assistant MCP`: 173/198 kept).
+
+Held-out drift 1.95e-3 nats/token. Evaluated exactly as the base (`run-repeated-judged-mixed-27b-v05.toml`):
+
+| Qwen3.5-4B, thinking on | All 204 | Seed 51 | Test 153 | Mean calls | Grounded = 1 | Reference ≥ 2/3 | Judge ≥ 7 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| MCP 0.5.x base | 63.2% [57.6, 68.9] | 66.7% | 62.1% | 6.7 | 89% | 64% | 80% |
+| **MCP 0.5.x mixed-27b** ([eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-mcp-v05-judged-repeated-pi-160-eval)) | **59.6% [53.7, 65.4]** | 61.8% | 58.8% | 5.0 | 79% | 70% | 85% |
+| CLI mixed-27b (#44) | 78.7% [74.0, 83.1] | 80.4% | 78.1% | 5.9 | | | |
+
+- **vs the MCP base:** -3.7pp [-9.1, +1.7] (38 wins / 51 losses, p = 0.22). No gain. **vs CLI mixed-27b:** -19.1pp
+  [-25.5, -12.5], p < 0.001.
+- **Tool use is fixed:** string-encoded `hf_fs` operations fall from 846 to 20 calls (the episodes that hit them
+  from 92 to 18), calls per episode from 6.7 to 5.0, call-limit hits from 20 to 18. Reference and judge pass rates
+  rise.
+- **Grounding regresses and cancels the gains:** grounded-gate failures rise from 39 to 76. Answers are 34% longer
+  (2,087 vs 1,562 characters) and pad lists with plausible ids the episode never saw (timm checkpoints, Dutch
+  datasets, trending Spaces). The training answers were all grounded: the factual traces passed the grounded gate
+  and the open-ended ones were rewritten. Failure reasons (165 failed of 408): grounded gate 76, judge quality 57,
+  reference miss 44, call limit 18.
+- MCP needs something the CLI recipe did not before it is worth more distillation: more open-ended traces than 173,
+  shorter grounded targets, or a grounding-aware reward (GRPO / OPD) on top of this SFT.
+
 ## Task, MCP setup, and rubrics
 
 - **Pinned, read-only MCP tools:** connects anonymously (no `Authorization` header, no HF token) to `https://huggingface.co/mcp` (server `0.4.39`) via [Pi's built-in MCP support](https://docs.pi.dev/latest/mcp) (`--no-extensions -e builtin:mcp`). <!-- pragma: allowlist secret -->
@@ -468,6 +501,10 @@ uv run distill run examples/hf-hub-qa-mcp/run-think-mixed-judged.toml --dry-run
 
 # Open-ended base on the reliable setup (seed + test, 2 attempts) on HF MCP server 0.5.x (judged_v05.py)
 uv run distill run examples/hf-hub-qa-mcp/run-repeated-judged-base.toml --dry-run
+# mixed-27b recipe on 0.5.x: 27B open-ended traces -> grounded rewrite + ported factual traces -> SFT -> eval
+uv run distill run examples/hf-hub-qa-mcp/run-qwen35-27b-open-ended-traces-v05.toml --dry-run
+uv run distill run examples/hf-hub-qa-mcp/run-think-mixed-grounded-27b-v05.toml --dry-run
+uv run distill run examples/hf-hub-qa-mcp/run-repeated-judged-mixed-27b-v05.toml --dry-run
 
 # End-to-end smoke check (8 traces, 2 SFT steps, 5-row eval)
 uv run distill smoke examples/hf-hub-qa-mcp/run.toml \
