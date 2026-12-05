@@ -624,6 +624,10 @@ def factory_kwargs(args: argparse.Namespace, student: Any, rows: list[dict[str, 
 
 def lora_targets(args: argparse.Namespace, student: Any) -> Any:
     value = args.lora_target_modules or student.lora.grpo_target_modules
+    if not value and args.trainer == "simple":
+        # The simple backend loads the student as SFT does (`[sft] model_class`, text-only for Qwen3.5), whose module
+        # names carry no `language_model` prefix: target SFT's modules, whose adapters vLLM already serves.
+        value = student.lora.sft_target_modules
     if not value:
         return QWEN35_LANGUAGE_LORA_REGEX
     if isinstance(value, str) and "," in value and not any(ch in value for ch in r"\[]()*+?"):

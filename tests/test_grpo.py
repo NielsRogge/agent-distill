@@ -217,3 +217,17 @@ def test_rollout_with_an_upstream_error_is_dropped_not_scored():
         outcomes[capture_id] = session.wait_for_completion()
         assert (session.failure is None) if capture_id == "s1" else session.failure.startswith("infrastructure:")
     assert outcomes == {"s1": 0, "s2": 1}
+
+
+def test_simple_backend_targets_the_sft_modules_of_the_text_only_model():
+    # The simple backend loads Qwen3.5 text-only (as SFT does): no `language_model` prefix, so the TRL regex matches
+    # nothing; it targets the profile's SFT modules instead. TRL keeps its multimodal regex; explicit values win.
+    from agent_distill.config import load_profile
+
+    qwen = load_profile("students", "qwen3.5-4b-think")
+    base = ["--task", "t", "--harness", "pi@1.6.0", "--student", "qwen3.5-4b-think", "--model", "m"]
+    simple = grpo.lora_targets(grpo.parse_args([*base, "--trainer", "simple"]), qwen)
+    assert simple == [m for m in qwen.lora.sft_target_modules.split(",")] and "in_proj_qkv" in simple
+    assert grpo.lora_targets(grpo.parse_args(base), qwen) == grpo.QWEN35_LANGUAGE_LORA_REGEX
+    explicit = grpo.parse_args([*base, "--trainer", "simple", "--lora-target-modules", "q_proj,v_proj"])
+    assert grpo.lora_targets(explicit, qwen) == ["q_proj", "v_proj"]
