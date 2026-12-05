@@ -1,0 +1,58 @@
+# A full-length GRPO for the LFM3-1.7B student of run-lfm3-17b-v2-glm53.toml (#51), on a schedule comparable to the
+# Qwen3.5-4B arms': 150 steps x 2 prompts x 8 generations (300 prompt draws, as TRL's 150 steps x 2 accumulated
+# groups x 8 there), lr 2e-5, KL-anchored (beta 0.04, the profile's). #51's LFM3 GRPO ran 35 steps x 4 x 4 (140
+# prompts) on 2x A10G at ~8 min per step and added nothing measurable (68.0% -> 68.8%, p = 0.91).
+#
+# Backend: TRL's tree-packed async GRPO cannot pack LFM3's gated short-convolution layers (the profile's note), so this
+# stays on the synchronous `simple` backend. Rollouts and updates alternate, never overlap, so vLLM and the trainer
+# share one RTX PRO 6000 (96 GB; vLLM takes 30%) instead of two GPUs, and 16 concurrent rollouts finish each step's
+# 16 episodes in one wave.
+#
+# Starts from #51's merged SFT checkpoint and trains on #51's difficulty-probe pool (400 qualified rows, 397 outside
+# tier 7; GRPO v3's tier weighting). Its own outputs: `<name>-grpo-lora`, `-grpo-merged` and `-eval`.
+#
+#   distill run examples/paper-urls/run-lfm3-17b-v2-glm53-grpo150.toml --dry-run
+#   # budget pilot: 3 steps
+#   distill run examples/paper-urls/run-lfm3-17b-v2-glm53-grpo150.toml --stages grpo \
+#       --set 'grpo.args=["--max-steps","3","--save-steps","3"]' --set 'grpo.timeout="1h"'
+task = "task_v2.py"
+teacher = "glm-5.3"
+student = "lfm3-1.7b"
+harness = "opencode@1.2.4"
+name = "lfm3-17b-think-sft-grpo150-paper-urls-v2-glm-53-opencode-124"
+stages = ["grpo", "eval"]
+
+[repos]
+traces = "agent-distillation-hf/paper-urls-v2-glm-53-opencode-124-traces"  # run-glm53-v2-teacher.toml's (harness check)
+sft-merged = "agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-sft-merged"  # #51's SFT
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"
+collection = "agent-distillation-hf/url-extraction-lfm3-6b12e0a720b3495ae8bed7c8"  # URL extraction · LFM3 (family)
+
+[grpo]
+flavor = "rtx-pro-6000"
+timeout = "14h"  # pilot: ~280 s per step at 65,536 train tokens (150 steps ~11.7 h)
+use_probe = false  # #51's probe, named below: this run has no probe of its own
+args = ["--max-steps", "150", "--prompts-per-step", "2", "--num-generations", "8", "--max-concurrent-rollouts", "16",
+        "--learning-rate", "2e-5", "--save-steps", "10", "--exclude-tiers", "7",
+        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2",
+        "--max-train-tokens", "65536", "--no-offload-activations",
+        "--vllm-device", "0", "--train-device", "0", "--gpu-memory-utilization", "0.3",
+        "--include-ids-repo", "agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-eval",
+        "--include-ids-repo-file", "difficulty/probe/train-0of4-qualified-ids.txt",
+        "--include-ids-repo-file", "difficulty/probe/train-1of4-qualified-ids.txt",
+        "--include-ids-repo-file", "difficulty/probe/train-2of4-qualified-ids.txt",
+        "--include-ids-repo-file", "difficulty/probe/train-3of4-qualified-ids.txt"]
+
+[eval]
+splits = ["test_hard"]
+limit = 175
+concurrency = 8
+timeout = 180
+max_tool_calls = 15
+variants = ["grpo"]  # #51's SFT merge + this run's GRPO adapter
+
+[budget]
+gpu_usd = 40  # per stage, worst case: GRPO 14 h on one RTX PRO 6000 ($2.75/h); merge and eval on L4

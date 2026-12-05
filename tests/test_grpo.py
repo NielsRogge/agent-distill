@@ -150,3 +150,27 @@ def test_lfm3_mixed_grpo_run_config_builds_merge_and_simple_grpo():
     assert grpo_job.flavor == "a10g-largex2" and "--trainer simple" in grpo_job.command
     assert "--beta 0.04" in grpo_job.command and "--tier-field task_tier" in grpo_job.command
     assert "--vllm-version 0.34.0" in grpo_job.command
+
+
+def test_lfm3_paper_urls_grpo150_overrides_flavor_and_reuses_51():
+    """The full-length LFM3 GRPO: one RTX PRO 6000 shared by vLLM and the trainer, #51's SFT merge and probe pool."""
+    import shlex
+    from pathlib import Path
+
+    from agent_distill import pipeline
+    from agent_distill.config import load_run
+
+    run = pipeline.make_run(load_run(Path("examples/paper-urls/run-lfm3-17b-v2-glm53-grpo150.toml")))
+    grpo_job = pipeline.grpo_jobs(run, "REV")[0]
+    assert grpo_job.flavor == "rtx-pro-6000" and grpo_job.timeout == "14h"
+    command = grpo_job.command
+    assert "--trainer simple" in command and "--beta 0.04" in command
+    assert "--model agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-sft-merged" in command
+    assert command.count("--include-ids-repo-file") == 4
+    assert "lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-eval --include-ids-repo-file" in command
+    assert "--vllm-device 0 --train-device 0" in command
+    # the run's own outputs never overwrite #51's
+    assert run.repo("grpo-lora").endswith("-grpo150-paper-urls-v2-glm-53-opencode-124-grpo-lora")
+    line = command.split("agent_distill.stages.grpo ", 1)[1].split("\n")[0]
+    args = grpo.parse_args(shlex.split(line))
+    assert (args.max_steps, args.prompts_per_step, args.num_generations, args.learning_rate) == (150, 2, 8, 2e-5)
