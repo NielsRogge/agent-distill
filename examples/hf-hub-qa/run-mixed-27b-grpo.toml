@@ -43,7 +43,7 @@ flavor = "a100-large"
 
 [grpo]
 flavor = "h200"  # vLLM (30% of the GPU) and the simple trainer on one H200
-timeout = "5h"
+timeout = "4h"  # pilot: ~300 s per step + ~4 min startup, so 24 steps take ~2.1 h
 use_probe = true
 args = [
   "--trainer", "simple",
