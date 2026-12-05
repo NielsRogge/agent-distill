@@ -35,7 +35,8 @@ timeout = "6h"
 sample = 600
 
 [grpo]
-args = ["--exclude-tiers", "7", "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2"]
+# The probe qualified 400 rows (397 outside tier 7) against 100 steps x 4 prompts = 400 draws: 3 rows repeat.
+args = ["--exclude-tiers", "7", "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--allow-small-pool"]
 
 [eval]
 splits = ["test_hard"]
