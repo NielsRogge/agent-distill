@@ -420,3 +420,24 @@ def test_followup4_mcp_judged_tasks_rubrics_and_configs():
     assert "--split seed" in mcp_judged_eval.command
     assert "--limit 51" in mcp_judged_eval.command
     assert "GEMINI_API_KEY" in mcp_judged_eval.secret_envs
+
+
+def test_curated_cfx_a_run_configs_build_expected_jobs():
+    run = pipeline.make_run(load_run("examples/hf-hub-qa/run-think-curated.toml"))
+    (sft,) = pipeline.sft_jobs(run, "R")
+    assert "--student qwen3.5-4b-think" in sft.command
+    assert "--traces-repo agent-distillation-hf/qwen35-4b-hf-hub-qa-v2-glm-53-pi-160-traces" in sft.command
+    assert "--traces-repo agent-distillation-hf/cursor-qwen35-4b-think-hf-hub-qa-v2-glm-53-pi-160-traces" in sft.command
+    assert "--replay-repo agent-distillation-hf/qwen35-4b-think-replay-openr1-oasst" in sft.command
+    (ev,) = pipeline.eval_jobs(run, "R")
+    assert "--split test" in ev.command
+    assert "--limit 377" in ev.command
+
+    run_judged = pipeline.make_run(load_run("examples/hf-hub-qa/run-think-curated-judged.toml"))
+    (ev_judged,) = pipeline.eval_jobs(run_judged, "R")
+    assert "--split seed" in ev_judged.command
+    assert "--limit 51" in ev_judged.command
+    assert (
+        "--adapter agent-distillation-hf/qwen35-4b-think-cfx-a-curated-hf-hub-qa-v2-glm-53-pi-160-lora"
+        in ev_judged.command
+    )
