@@ -150,3 +150,47 @@ def test_lfm3_mixed_grpo_run_config_builds_merge_and_simple_grpo():
     assert grpo_job.flavor == "a10g-largex2" and "--trainer simple" in grpo_job.command
     assert "--beta 0.04" in grpo_job.command and "--tier-field task_tier" in grpo_job.command
     assert "--vllm-version 0.34.0" in grpo_job.command
+
+
+def test_rollouts_of_a_mixed_pool_keep_each_rows_limits(monkeypatch):
+    """GRPO rollouts play each row with the task's `row_limits` (a mixed factual/open-ended pool), else the stage's."""
+    from contextlib import asynccontextmanager
+
+    from agent_distill.episode import Episode
+    from agent_distill.rubrics import RubricSet, programmatic
+    from agent_distill.task import Task, TextAnswer
+
+    @programmatic
+    def answered(answer):
+        return 1.0 if answer else 0.0
+
+    seen = {}
+
+    class Harness:
+        @asynccontextmanager
+        async def session(self, endpoints, *, cache=None, task=None):
+            yield "runner"
+
+        async def run_episode(self, runner, task, row, endpoint, limits):
+            seen[row["id"]] = limits
+            return Episode(task="t", row_id=row["id"], harness="pi", harness_version="1.6.0", model="m", answer="a")
+
+    open_limits = Limits(timeout=600, max_tool_calls=20)
+    rows = [{"id": "f", "kind": "factual"}, {"id": "o", "kind": "open_ended"}]
+    task = Task(
+        name="t",
+        dataset=None,
+        prompt=lambda r: r["id"],
+        answer=TextAnswer(),
+        rubrics=RubricSet([answered]),
+        row_id=lambda r: r["id"],
+        row_limits=lambda r: open_limits if r["kind"] == "open_ended" else None,
+    )
+    built = factory(rows=rows, timeout=300, max_tool_calls=15)
+    built._task, built._harness, built._capture, built._capture_url = task, Harness(), object(), "http://capture"
+    monkeypatch.setattr(grpo.HarnessCaptureSession, "_mint_capture_session", lambda self: "capture-id")
+    for row in rows:
+        session = grpo.HarnessCaptureSession(built, row, "ep")
+        asyncio.run(session._run())
+        assert session.result.reward == 1.0
+    assert seen == {"f": Limits(timeout=300, max_tool_calls=15), "o": open_limits}

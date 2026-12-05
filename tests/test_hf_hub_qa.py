@@ -10,7 +10,7 @@ from pathlib import Path
 
 from agent_distill.episode import Episode, ToolEvent
 from agent_distill.rubrics import JudgeRunner, episode_context, grounding
-from agent_distill.task import TextAnswer, load_task
+from agent_distill.task import Limits, TextAnswer, load_task
 
 TASK = load_task("examples/hf-hub-qa/judged.py")  # the judged questions; FACTS is the folder's main task
 FACTS = load_task("examples/hf-hub-qa")
@@ -239,6 +239,7 @@ def test_mixed_task_rubric_parity_and_loader(monkeypatch):
     from agent_distill.task import DatasetSpec, Task, load_task
 
     mixed = load_task(Path("examples/hf-hub-qa/mixed.py"))
+    mixed_module = sys.modules[mixed.rubrics["open_ended_efficiency"].fn.__module__]
     factual_row = {**FACT_ROW, "task_kind": "factual", "task_tier": 0}
     open_row = {
         "question_id": "oe-1",
@@ -282,10 +283,36 @@ def test_mixed_task_rubric_parity_and_loader(monkeypatch):
         answer="Top model is `Qwen/Qwen3.5-9B`.",
         tool_events=[INFO],
     )
-    mixed_open = mixed.rubrics.score(episode_context(ep_open, open_row, judge=good_judge), mode="train")
-    direct_open = TASK.rubrics.score(episode_context(ep_open, open_row, judge=good_judge), mode="train")
+    # Evaluation: exactly judged.py's passed and reward.
+    mixed_open = mixed.rubrics.score(episode_context(ep_open, open_row, judge=good_judge), mode="eval")
+    direct_open = TASK.rubrics.score(episode_context(ep_open, open_row, judge=good_judge), mode="eval")
     assert mixed_open.passed == direct_open.passed is True
     assert abs((mixed_open.reward or 0.0) - (direct_open.reward or 0.0)) < 1e-9
+    assert mixed_open.scores["open_ended_efficiency"] == 1 - 1 / 20  # scored, but inactive in evaluation
+    # Training: the same passed, plus only the train_only efficiency bonus on top of a pass (1 call of 20).
+    mixed_train = mixed.rubrics.score(episode_context(ep_open, open_row, judge=good_judge), mode="train")
+    direct_train = TASK.rubrics.score(episode_context(ep_open, open_row, judge=good_judge), mode="train")
+    assert mixed_train.passed == direct_train.passed is True
+    bonus = mixed_module.OPEN_ENDED_EFFICIENCY * (1 - 1 / 20)
+    assert abs((mixed_train.reward or 0.0) - (direct_train.reward or 0.0) - bonus) < 1e-9
+
+    # No bonus on a failed open-ended episode (judge below the bar): the reward is judged.py's.
+    async def bad_judge(prompt, images):
+        return "correctness: 3\nrelevance: 4\ncompleteness: 3\nclarity: 5\nSCORE: 3"
+
+    mixed_fail = mixed.rubrics.score(episode_context(ep_open, open_row, judge=bad_judge), mode="train")
+    direct_fail = TASK.rubrics.score(episode_context(ep_open, open_row, judge=bad_judge), mode="train")
+    assert mixed_fail.passed is False and direct_fail.passed is False
+    assert abs((mixed_fail.reward or 0.0) - (direct_fail.reward or 0.0)) < 1e-9
+    # The only train/eval difference is the train_only rubric (DESIGN.md §4 parity).
+    assert [r.name for r in mixed.rubrics if r.train_only or r.eval_only] == ["open_ended_efficiency"]
+
+    # Each row keeps its own evaluation's limits (factual: task.py's, open-ended: open_ended.py's).
+    default = Limits(timeout=1, max_tool_calls=1)
+    factual_limits = load_task(Path("examples/hf-hub-qa/task.py")).limits
+    open_limits = load_task(Path("examples/hf-hub-qa/open_ended.py")).limits
+    assert mixed.limits_for(factual_row, default) == factual_limits == Limits(timeout=300, max_tool_calls=15)
+    assert mixed.limits_for(open_row, default) == open_limits == Limits(timeout=600, max_tool_calls=20)
 
     # DatasetSpec.loader works through select_rows.
     custom = Task(
@@ -297,3 +324,4 @@ def test_mixed_task_rubric_parity_and_loader(monkeypatch):
         row_id=lambda r: r["question_id"],
     )
     assert select_rows(custom, "train", purpose="train") == [{"question_id": "train-1", "question": "q"}]
+    assert custom.limits_for({"question_id": "x"}, default) is default  # no row_limits: the stage's limits

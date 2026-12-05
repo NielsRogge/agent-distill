@@ -95,6 +95,16 @@ class Task:
     # The limits a stored record ran with when the record does not say (`distill rescore`), from its file name,
     # e.g. url-extraction's teacher trace files ran with 20 tool calls, its evaluations with 15. None: `limits`.
     record_limits: Callable[[str], Limits | None] | None = None
+    # Per-row limits for composite tasks whose rows come from tasks with different limits (e.g. a mixed GRPO pool of
+    # factual rows at 300 s / 15 calls and open-ended rows at 600 s / 20 calls): `(row) -> Limits | None`. A row's
+    # own limits replace the stage's (`limits_for`), so each row plays exactly as its own evaluation does. None (or
+    # a None result): the stage's limits.
+    row_limits: Callable[[Row], Limits | None] | None = None
+
+    def limits_for(self, row: Row, default: Limits) -> Limits:
+        """The limits an episode of `row` runs with: the row's own (`row_limits`), else the stage's `default`."""
+        own = self.row_limits(row) if self.row_limits is not None else None
+        return own if own is not None else default
 
     def missing_commands(self) -> list[str]:
         """The task's `commands` not on this process's PATH (the PATH its agents inherit)."""

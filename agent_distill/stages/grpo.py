@@ -214,9 +214,10 @@ class HarnessCaptureSession:
             small_model=True,  # OpenCode 1.x title calls go through the capture too, never to another model
         )
         harness, task = factory.harness, factory.task
+        limits = task.limits_for(self.row, factory.limits)  # a mixed pool's rows keep their own evaluation's limits
         async with harness.session([endpoint], cache=factory.cache, task=task) as runner:
-            self.episode = await harness.run_episode(runner, task, self.row, endpoint, factory.limits)
-        context = episode_context(self.episode, self.row, limits=factory.limits, task=task, judge=factory.judge)
+            self.episode = await harness.run_episode(runner, task, self.row, endpoint, limits)
+        context = episode_context(self.episode, self.row, limits=limits, task=task, judge=factory.judge)
         self.result = await task.rubrics.ascore(context, mode="train")
 
 

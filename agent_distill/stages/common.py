@@ -233,8 +233,9 @@ async def _run_session(
                     if plan.budget_usd and state["spent"] >= plan.budget_usd:
                         state["over_budget"] = True
                         return
+                    row_limits = task.limits_for(row, limits)
                     try:
-                        episode = await harness.run_episode(runner, task, row, endpoint, limits)
+                        episode = await harness.run_episode(runner, task, row, endpoint, row_limits)
                     except HarnessError as exc:
                         harness_broke(row_id, str(exc))
                         return
@@ -251,7 +252,7 @@ async def _run_session(
                         episode.usage["cost_estimated"] = True
                     leak = leaked(episode)
                     episode.metadata["reasoning_leak"] = leak
-                    context = episode_context(episode, row, limits=limits, task=task, judge=plan.judge)
+                    context = episode_context(episode, row, limits=row_limits, task=task, judge=plan.judge)
                     result = await task.rubrics.ascore(context, mode="eval")
                     writer.write(episode, result, harness.native_trace(episode), label=plan.label, attempt=attempt,
                                  cut_short=cut, **plan.extra)  # fmt: skip
