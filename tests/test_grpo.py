@@ -194,3 +194,26 @@ def test_rollouts_of_a_mixed_pool_keep_each_rows_limits(monkeypatch):
         asyncio.run(session._run())
         assert session.result.reward == 1.0
     assert seen == {"f": Limits(timeout=300, max_tool_calls=15), "o": open_limits}
+
+
+def test_rollout_with_an_upstream_error_is_dropped_not_scored():
+    # A request the capture proxy could not serve (e.g. a 404 for an unloaded policy adapter) ends the episode with no
+    # answer: the rollout is unscorable (reward None), never a 0 the policy is trained on. (Ported from 361f203.)
+    registry = {"s1": SimpleNamespace(upstream_errors=0), "s2": SimpleNamespace(upstream_errors=2)}
+    factory = SimpleNamespace(
+        task=SimpleNamespace(row_id=lambda row: row["id"]),
+        capture=SimpleNamespace(registry=SimpleNamespace(get=registry.get)),
+    )
+    outcomes = {}
+    for capture_id in registry:
+        session = grpo.HarnessCaptureSession(factory, {"id": capture_id}, "e")
+
+        async def run(session=session, capture_id=capture_id):
+            session.capture_id = capture_id
+            session.result = SimpleNamespace(reward=0.0, passed=False, scores={})
+
+        session._run = run
+        session.fetch_training_trace = lambda: None
+        outcomes[capture_id] = session.wait_for_completion()
+        assert (session.failure is None) if capture_id == "s1" else session.failure.startswith("infrastructure:")
+    assert outcomes == {"s1": 0, "s2": 1}

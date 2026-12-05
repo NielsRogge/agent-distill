@@ -159,6 +159,13 @@ class HarnessCaptureSession:
             self.failure = f"infrastructure: {type(exc).__name__}: {exc}"
             logger.warning("rollout %s failed: %s", self.factory.task.row_id(self.row), self.failure)
             return 1
+        # A model request the proxy could not serve (e.g. a 404 for a policy adapter already unloaded) ends the episode
+        # with no answer through no fault of the policy: drop it as unscorable instead of training on a 0.
+        errors = upstream_errors(self.factory.capture.registry.get(self.capture_id))
+        if errors:
+            self.failure = f"infrastructure: {errors} upstream model error(s) during the episode"
+            logger.warning("rollout %s dropped: %s", self.factory.task.row_id(self.row), self.failure)
+            return 1
         # A failed rollout (exit code 1) is dropped as unscorable; an invalid capture from a "successful" one would
         # stop the whole trainer, so validate it now.
         try:
@@ -219,6 +226,12 @@ class HarnessCaptureSession:
             self.episode = await harness.run_episode(runner, task, self.row, endpoint, limits)
         context = episode_context(self.episode, self.row, limits=limits, task=task, judge=factory.judge)
         self.result = await task.rubrics.ascore(context, mode="train")
+
+
+def upstream_errors(session: Any) -> int:
+    """Model requests of a capture session the proxy could not serve (0 when the session is gone: the capture check
+    that follows drops those rollouts anyway)."""
+    return int(getattr(session, "upstream_errors", 0) or 0) if session is not None else 0
 
 
 class HarnessCaptureFactory:
