@@ -35,8 +35,10 @@ timeout = "6h"
 sample = 600
 
 [grpo]
-# The probe qualified 400 rows (397 outside tier 7) against 100 steps x 4 prompts = 400 draws: 3 rows repeat.
-args = ["--exclude-tiers", "7", "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--allow-small-pool"]
+# 35 steps x 4 prompts x 4 generations, as the Hub QA LFM3 GRPO (run-lfm3-think-mixed-grounded-grpo.toml): the simple
+# backend on 2x A10G took ~8 min per step here, so the default 100 steps would not fit the 6 h timeout (a 100-step run
+# was cancelled at step 13). 140 draws from the 397 qualified rows outside tier 7.
+args = ["--max-steps", "35", "--exclude-tiers", "7", "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2"]
 
 [eval]
 splits = ["test_hard"]
