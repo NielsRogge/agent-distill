@@ -1,0 +1,30 @@
+# v1 test/validation extras for GLM-5.3 -> LFM3-1.7B (the main run is run-lfm3-17b-v2-glm53.toml, trained on dataset
+# v2 and evaluated on test_hard): base and the v2 run's recipe-(a) SFT adapter (served on the pinned base) on the first
+# 50 fully scoreable rows of v1 test and validation (42 + 50 papers, 184 fields).
+#
+#   distill run examples/paper-urls/run-lfm3-17b-glm53.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "lfm3-1.7b"
+harness = "opencode@1.2.4"
+name = "lfm3-17b-think-sft-paper-urls-glm-53-opencode-124"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"
+collection = "agent-distillation-hf/url-extraction-lfm3-6b12e0a720b3495ae8bed7c8"  # URL extraction · LFM3 (family)
+
+[eval]
+splits = ["test", "validation"]
+limit = 50
+concurrency = 8
+timeout = 180
+max_tool_calls = 15
+
+[eval.models]
+base = "LiquidAI/LFM3-1.7B"
+sft = "LiquidAI/LFM3-1.7B+agent-distillation-hf/lfm3-17b-think-sft-paper-urls-v2-glm-53-opencode-124-lora"
+
+[budget]
+gpu_usd = 15  # per stage, worst case: eval jobs 3 h each on one L4 ($0.80/h)

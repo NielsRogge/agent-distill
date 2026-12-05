@@ -1,0 +1,32 @@
+# v1 test/validation extras for the GLM-5.3 teacher (the main run is run-glm53-v2-teacher.toml, on dataset v2 and
+# test_hard): the teacher's evaluation in OpenCode 1.2.4 on the first 50 fully scoreable rows of v1 test and validation
+# (42 + 50 papers, 184 fields: url-extraction README's tables), 180 s, 15 tool calls.
+#
+# Its `traces` stage (the first 1,160 v1 train rows) was started and cancelled at ~16% when the plan moved to v2; those
+# partial traces are private and unused.
+#
+#   distill run examples/paper-urls/run-glm53-teacher.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "qwen3.5-4b"  # required by the config; this run trains and serves no student
+harness = "opencode@1.2.4"
+name = "paper-urls-glm-53-opencode-124"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"
+collection = "agent-distillation-hf/url-extraction-6b0a9eccda28faaa08678ddb"  # URL extraction (use case): shared traces
+
+
+[eval]
+splits = ["test", "validation"]
+limit = 50
+concurrency = 8
+timeout = 180
+max_tool_calls = 15
+variants = ["teacher"]
+
+[budget]
+traces_usd = 5  # 92 teacher episodes at ~$0.006 each
+gpu_usd = 10  # CPU jobs only
