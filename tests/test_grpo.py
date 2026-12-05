@@ -165,7 +165,7 @@ def test_grpo_start_runs_probe_grpo_and_merge_from_the_base_model():
     assert len(probes) == 4 and all("--model Qwen/Qwen3.5-4B " in job.command for job in probes)
     (grpo,) = pipeline.grpo_jobs(run, "R")
     assert "--model Qwen/Qwen3.5-4B " in grpo.command and "--traces-repo" not in grpo.command
-    assert "--task /work/task/task_v2_calls_w20.py" in grpo.command and "sft-merged" not in grpo.command
+    assert "--task /work/task/task_v2_calls_w40.py" in grpo.command and "sft-merged" not in grpo.command
     assert "from Qwen/Qwen3.5-4B, no SFT" in grpo.command
     (merge,) = pipeline.grpo_merge_jobs(run, "R")
     assert "--base-model Qwen/Qwen3.5-4B" in merge.command

@@ -14,7 +14,7 @@
 #     --set 'grpo.args=[...this file's args with --max-steps 30...]' --set 'grpo.timeout="1h"'
 #
 #   distill run examples/paper-urls/run-qwen35-4b-think-grpo-base-calls.toml --dry-run
-task = "task_v2_calls_w20.py"
+task = "task_v2_calls_w40.py"  # weight chosen on validation (50 rows) with 30-step pilots of w = 0.20 and 0.40
 student = "qwen3.5-4b-think"
 harness = "opencode@1.2.4"
 name = "qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124"
