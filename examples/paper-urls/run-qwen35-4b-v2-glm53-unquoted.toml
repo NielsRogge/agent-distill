@@ -1,0 +1,53 @@
+# GLM-5.3 -> Qwen3.5-4B on dataset v2, url-extraction style, retrained on the repaired trace set: 1,719 accepted traces
+# (run-glm53-v2-teacher-unquoted.toml) instead of 1,271. Everything else is run-qwen35-4b-v2-glm53.toml's (#51): the
+# `qwen3.5-4b` profile (thinking on, no reasoning parser, leaks counted), SFT one epoch, the difficulty probe (600
+# train rows x 4 attempts) and GRPO v3 (probe-qualified pool, tier 7 excluded, tiers 0 and 2-6 drawn twice, lr 2e-5,
+# 150 steps), evaluated on test_hard (175 papers, 269 fields, 180 s, 15 tool calls).
+#
+# Only the new SFT and SFT + GRPO are evaluated: the base, the #51 arm and url-extraction's GLM-5.2 students were run
+# with the same settings in qwen35-4b-paper-urls-v2-glm-53-opencode-124-eval, and the paired tests read them there
+# (analyze_glm53.py).
+#
+#   distill run examples/paper-urls/run-qwen35-4b-v2-glm53-unquoted.toml --dry-run
+task = "task_v2.py"
+teacher = "glm-5.3"
+student = "qwen3.5-4b"
+harness = "opencode@1.2.4"
+name = "qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124"
+stages = ["sft", "merge", "probe", "grpo", "eval"]
+
+[repos]
+traces = "agent-distillation-hf/paper-urls-v2-glm-53-unquoted-opencode-124-traces"  # repaired traces (read only)
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"
+collection = "agent-distillation-hf/url-extraction-qwen35-6b0a9ecc13450a8df1855048"  # URL extraction · Qwen3.5 (family)
+
+[sft]
+timeout = "8h"  # 1,719 traces: ~108 steps at ~195 s on one H200 (~5 h 50 min; #51: 80 steps in ~4.4 h)
+
+[probe]
+sample = 600  # as #51
+timeout = "4h"
+
+[grpo]
+args = ["--learning-rate", "2e-5", "--max-steps", "150", "--exclude-tiers", "7",
+        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2"]
+timeout = "4h"
+
+[eval]
+splits = ["test_hard"]
+limit = 175
+concurrency = 8
+timeout = 180
+max_tool_calls = 15
+job_timeout = "2h"
+max_reasoning_leak_rate = -1  # served as url-extraction served it: count leaks, never stop
+
+[eval.models]
+sft = "Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-lora"
+grpo = "agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-sft-merged+agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-grpo-lora"
+
+[budget]
+gpu_usd = 80  # per-stage check; the task's total cap is $80 (see the README's cost line)
