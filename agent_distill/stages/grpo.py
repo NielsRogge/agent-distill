@@ -218,6 +218,21 @@ class HarnessCaptureSession:
             self.episode = await harness.run_episode(runner, task, self.row, endpoint, factory.limits)
         context = episode_context(self.episode, self.row, limits=factory.limits, task=task, judge=factory.judge)
         self.result = await task.rubrics.ascore(context, mode="train")
+        print(f"[rollout] {json.dumps(rollout_summary(task.row_id(self.row), self.episode, self.result))}", flush=True)
+
+
+def rollout_summary(row_id: str, episode: Any, result: Any) -> dict[str, Any]:
+    """One rollout's slim summary for the job log (row id, reward, scores, tool calls, time; never the trajectory):
+    what a reward-weight pilot compares across runs."""
+    return {
+        "row_id": row_id,
+        "reward": result.reward,
+        "passed": result.passed,
+        "scores": result.scores,
+        "tool_calls": episode.tool_calls,
+        "seconds": None if episode.elapsed_seconds is None else round(episode.elapsed_seconds, 1),
+        "failure": (episode.failure or "")[:80] or None,
+    }
 
 
 class HarnessCaptureFactory:

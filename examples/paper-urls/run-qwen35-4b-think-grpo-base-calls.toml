@@ -1,0 +1,50 @@
+# GRPO straight from the untrained thinking Qwen3.5-4B (`qwen3.5-4b-think`, "base-think": thinking on, vLLM's qwen3
+# reasoning parser), no SFT step, on dataset v2 in OpenCode 1.2.4, with a train-only call-economy term in the reward
+# (task_v2_calls_w*.py: the train reward times `1 - w * tool_calls / 15`; evaluation scores exactly as task_v2).
+#
+# Base-think scores 81.4% on test_hard with 9.4 tool calls, and 48 of its 175 episodes hit the 15-call limit. The #51
+# thinking arm (run-qwen35-4b-think-v2-glm53.toml) lost 18 points to SFT on GLM-5.3 traces and GRPO only won them back
+# (81.8%, 9.3 calls). This run skips the SFT: probe base-think on the same 600 train rows, GRPO v3 on the rows it solves
+# 1-3 times out of 4 (tier 7 out, tiers 0 and 2-6 drawn twice), same steps and learning rate as #51.
+#
+# Weight pilot (30 GRPO steps each, adapters in the same collection; the probe's pool via `[repos] eval`):
+#   distill run examples/paper-urls/run-qwen35-4b-think-grpo-base-calls.toml --stages grpo \
+#     --set 'task="task_v2_calls_w40.py"' --set 'name="qwen35-4b-think-grpo-base-calls-w40-pilot-paper-urls-v2-opencode-124"' \
+#     --set 'repos.eval="agent-distillation-hf/qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-eval"' \
+#     --set 'grpo.args=[...this file's args with --max-steps 30...]' --set 'grpo.timeout="1h"'
+#
+#   distill run examples/paper-urls/run-qwen35-4b-think-grpo-base-calls.toml --dry-run
+task = "task_v2_calls_w20.py"
+student = "qwen3.5-4b-think"
+harness = "opencode@1.2.4"
+name = "qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124"
+stages = ["probe", "grpo", "eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"
+collection = "agent-distillation-hf/url-extraction-qwen35-6b0a9ecc13450a8df1855048"  # URL extraction · Qwen3.5 (family)
+
+[probe]
+sample = 600  # as #51's probes (seed 0: the same 600 train rows)
+timeout = "150m"
+
+[grpo]
+start = "Qwen/Qwen3.5-4B"  # no SFT: probe, GRPO and the merge start from the untrained student
+args = ["--learning-rate", "2e-5", "--max-steps", "150", "--exclude-tiers", "7",
+        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--allow-small-pool"]
+timeout = "150m"  # #51's thinking GRPO: 1 h 13 min for 150 steps on 2x H200
+
+[eval]
+splits = ["test_hard"]
+limit = 175
+concurrency = 8
+timeout = 180
+max_tool_calls = 15
+job_timeout = "2h"
+
+[eval.models]
+grpo = "Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-grpo-lora"
+
+[budget]
+gpu_usd = 70  # per stage, worst case; the whole run (probe, pilot, GRPO, eval) stays within $70 expected
