@@ -1,0 +1,38 @@
+# The MCP mixed-27b student (`run-think-mixed-grounded-27b-v05.toml`) on the reliable open-ended setup, HF MCP server
+# 0.5.x (`judged_v05.py`): identical to `run-repeated-judged-base.toml` (51 `seed` + 153 `test` questions, 2 episodes
+# each, 600 s, 20 calls, Gemini judge, `pi@1.6.0`, vLLM 0.34.0, one A100, 4 concurrent episodes) except for the model.
+# Paired against the base:
+#   uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py --dataset agent-distillation-hf/<this eval> \
+#       --labels mixed-27b base@agent-distillation-hf/qwen35-4b-think-base-hf-hub-qa-mcp-v05-judged-repeated-pi-160-eval
+#
+#   distill run examples/hf-hub-qa-mcp/run-repeated-judged-mixed-27b-v05.toml --dry-run
+task = "judged_v05.py"
+teacher = "glm-5.3"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-mcp-v05-judged-repeated-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["seed", "test"]
+limit = 153  # every row of both splits (seed has 51)
+attempts = 2
+concurrency = 4  # anonymous MCP rate limits
+timeout = 600
+max_tool_calls = 20
+flavor = "a100-large"
+job_timeout = "300m"
+
+[eval.models]
+mixed-27b = "Qwen/Qwen3.5-4B+agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-mcp-v05-pi-160-lora"
+
+[budget]
+traces_usd = 0
+judge_usd = 12  # a cap split over the 2 jobs; expected ~$7
+gpu_usd = 26    # worst-case check: 2 jobs x 300 min on one A100; expected ~$8

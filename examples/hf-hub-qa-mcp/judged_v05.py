@@ -10,21 +10,16 @@ read tools (`hf_fs`, `hub_repo_details`; `hf_whoami` stays hidden) and a system 
 
 from __future__ import annotations
 
-from agent_distill.mcp import McpServer
 from agent_distill.task import DatasetSpec, Limits, Task, TextAnswer
 
 from .judged_rubrics import RUBRICS, SCORER_JOB_SETUP
-from .rubrics import SERVER
-from .task import HERE, user_prompt
-
-TOOLS_V05 = ("hub_repo_details", "hf_fs")
-HF_MCP_V05 = McpServer(name=SERVER, url="https://huggingface.co/mcp", tools=TOOLS_V05,
-                       snapshot=HERE / "mcp-tools-v05.json")  # fmt: skip
+from .task import user_prompt
+from .task_v05 import HF_MCP_V05, SYSTEM_PROMPT_V05
 
 task = Task(
     name="hf-hub-qa-mcp-v05-judged",
     dataset=DatasetSpec(repo="agent-distillation-hf/hf-hub-questions", splits={"train": "seed", "eval": ["seed"]}),
-    system_prompt=HERE / "system_prompt_v05.txt",
+    system_prompt=SYSTEM_PROMPT_V05,
     prompt=user_prompt,
     answer=TextAnswer(),
     rubrics=RUBRICS,

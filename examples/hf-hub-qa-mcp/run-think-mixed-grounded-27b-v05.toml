@@ -1,0 +1,39 @@
+# The best CLI student's recipe (`examples/hf-hub-qa/run-think-mixed-grounded-27b.toml`, mixed-27b, #44: 78.7%
+# open-ended) on the HF MCP server 0.5.x: recipe (a) (`qwen3.5-4b-think`, cross-format SFT with KL replay) on
+#   - the 565 accepted GLM-5.3 factual MCP traces that never called `hub_repo_search`, ported to 0.5.x's system prompt
+#     (`port_traces_v05.py`; the CLI recipe used 600 factual traces), and
+#   - Qwen3.5-27B's open-ended MCP traces on 0.5.x (`run-qwen35-27b-open-ended-traces-v05.toml`), rewritten to be
+#     strictly tool-grounded (`rewrite_grounded_traces.py --task .../open_ended_v05.py --assistant MCP`, GLM-5.3
+#     rewriter, re-scored at correctness >= 8/10), at most 12 tool calls.
+# The student sees `task_v05.py`'s tools (`hf_fs`, `hub_repo_details`). Open-ended evaluation:
+# `run-repeated-judged-mixed-27b-v05.toml` (paired against `run-repeated-judged-base.toml`'s 63.2%).
+#
+#   distill run examples/hf-hub-qa-mcp/run-think-mixed-grounded-27b-v05.toml --dry-run
+task = "task_v05.py"
+teacher = "glm-5.3"  # the factual traces' teacher; the open-ended traces are the 27B's (`[sft] args`)
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-mcp-v05-pi-160"
+stages = ["sft"]
+
+[repos]
+traces = "agent-distillation-hf/qwen35-4b-hf-hub-qa-mcp-v05-glm-53-pi-160-traces"  # the 565 ported factual traces
+replay = "agent-distillation-hf/qwen35-4b-think-replay-openr1-oasst"  # shared by every Qwen3.5-4B (thinking) run
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[sft]
+args = [
+  "--traces-repo", "agent-distillation-hf/qwen35-27b-hf-hub-qa-mcp-v05-open-ended-grounded-pi-160-traces",
+  "--max-tool-calls", "12",
+]
+timeout = "210m"  # 8 passes over ~800 mixed traces: ~2 h on one H200 (CLI twin)
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 20  # worst case on one H200 (SFT ~2 h)

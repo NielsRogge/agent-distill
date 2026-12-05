@@ -11,6 +11,9 @@ Usage:
         --source-repo agent-distillation-hf/cursor-qwen35-4b-think-hf-hub-qa-open-ended-glm-53-pi-160-traces \\
         --output-repo agent-distillation-hf/cursor-qwen35-4b-think-hf-hub-qa-open-ended-grounded-glm-53-pi-160-traces \\
         --bill-to <org> --collection agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08
+
+`--task` picks the task whose rubrics re-score the rewrites (default: this directory's `open_ended.py`), e.g.
+`examples/hf-hub-qa-mcp/open_ended_v05.py` with `--assistant MCP` for the MCP twin's traces.
 """
 
 from __future__ import annotations
@@ -71,6 +74,7 @@ def rewrite_answer(
     tool_text: str,
     original_answer: str,
     feedback: str = "",
+    assistant: str = "CLI",
 ) -> str:
     import time
 
@@ -87,7 +91,10 @@ def rewrite_answer(
             resp = client.chat_completion(
                 model=model,
                 messages=[
-                    {"role": "system", "content": REWRITE_SYSTEM},
+                    {
+                        "role": "system",
+                        "content": REWRITE_SYSTEM.replace("Hub CLI assistant", f"Hub {assistant} assistant"),
+                    },
                     {"role": "user", "content": user_msg},
                 ],
                 max_tokens=4096,
@@ -158,10 +165,12 @@ def main() -> None:
     parser.add_argument("--min-correctness", type=float, default=0.77)  # >= 8/10
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--task", type=Path, default=HERE / "open_ended.py")
+    parser.add_argument("--assistant", default="CLI", help="how the rewrite prompt names the assistant's tools")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    task = load_task(HERE / "open_ended.py")
+    task = load_task(args.task)
     records = load_source_records(args.source_repo, args.max_tool_calls)
     if args.limit:
         records = records[: args.limit]
@@ -186,7 +195,8 @@ def main() -> None:
         feedback = ""
         best: tuple[Any, Any, bool] | None = None
         for attempt in range(1, 3):
-            rewritten = rewrite_answer(client, args.model, row["question"], tool_text, orig_answer, feedback)
+            rewritten = rewrite_answer(client, args.model, row["question"], tool_text, orig_answer, feedback,
+                                       assistant=args.assistant)  # fmt: skip
             ep_new = copy.deepcopy(ep)
             ep_new.messages = replace_final_assistant_answer(ep.messages, rewritten)
             ep_new.answer = rewritten
@@ -258,8 +268,8 @@ def main() -> None:
         task.name,
         collection=args.collection,
         note=(
-            "hf-hub-qa-open-ended, glm-5.3 -> qwen3.5-4b-think, pi@1.6.0: "
-            "strictly tool-grounded rewritten teacher traces"
+            f"{task.name}, {records[0].get('teacher', 'glm-5.3') if records else 'glm-5.3'} -> qwen3.5-4b-think, "
+            "pi@1.6.0: strictly tool-grounded rewritten teacher traces"
         ),
     )
     print(f"DONE: {kept}/{total} strictly grounded traces published privately to {args.output_repo}", flush=True)
