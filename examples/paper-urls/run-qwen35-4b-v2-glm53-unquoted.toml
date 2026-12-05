@@ -37,7 +37,9 @@ timeout = "4h"
 # requests got a 404 and ended with no answer, scored 0 and trained on. 8 keeps every adapter ~270 s, and the stage now
 # drops any rollout with an upstream model error instead of training on it (#53).
 args = ["--learning-rate", "2e-5", "--max-steps", "150", "--exclude-tiers", "7",
-        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--max-staleness", "8"]
+        "--tier-weights", "0:2,2:2,3:2,4:2,5:2,6:2", "--max-staleness", "8", "--allow-small-pool"]
+# --allow-small-pool: the probe qualified 251 rows (#51: 348), fewer distinct rows than 150 steps x 2 prompts draw, so
+# rows repeat (~1.2 draws each), as in #51's thinking arm (214 rows).
 timeout = "4h"
 
 [eval]
