@@ -914,6 +914,7 @@ def train_simple(args: argparse.Namespace, student: Any) -> None:
                 result = future.result()
                 if result is not None:
                     groups.setdefault(index, []).append(result)
+            rollout_seconds = time.monotonic() - started
             rewards = [r["reward"] for group in groups.values() for r in group]
             samples: list[tuple[float, list[tuple[list[int], list[int], list[float]]]]] = []
             dropped = 0
@@ -982,6 +983,7 @@ def train_simple(args: argparse.Namespace, student: Any) -> None:
                 "groups_with_signal": sum(
                     1 for group in groups.values() if group_advantages([r["reward"] for r in group]) is not None
                 ),
+                "rollout_seconds": round(rollout_seconds, 1),
                 "step_seconds": round(time.monotonic() - started, 1),
             }
             print("[simple] " + json.dumps(record), flush=True)
