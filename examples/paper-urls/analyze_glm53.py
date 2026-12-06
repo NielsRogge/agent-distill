@@ -92,9 +92,13 @@ def describe(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
     exact = sum(per_paper(r)[0] == per_paper(r)[1] for r in records.values())
     calls = sum(r.get("tool_calls") or 0 for r in records.values()) / len(records)
     leaks = sum(bool((r.get("metadata") or {}).get("reasoning_leak")) for r in records.values())
+    failures = [str(r.get("failure") or "") for r in records.values()]
+    seconds = sum(r.get("elapsed_seconds") or 0.0 for r in records.values()) / len(records)
     return {"papers": len(records), "fields": scored, "accuracy": mean / fields_per_paper,
             "ci": (low / fields_per_paper, high / fields_per_paper), "exact": exact, "calls": calls,
-            "passed": sum(bool(r.get("passed")) for r in records.values()), "leaks": leaks}  # fmt: skip
+            "passed": sum(bool(r.get("passed")) for r in records.values()), "leaks": leaks,
+            "timeouts": sum("timed out" in f for f in failures),
+            "call_limit": sum("tool-call limit" in f for f in failures), "seconds": seconds}  # fmt: skip
 
 
 def main() -> None:
@@ -124,14 +128,16 @@ def main() -> None:
         data[f"{name}-unquoted"] = {split: unquote_rescored(data[name][split], dataset, split) for split in splits}
         data[f"{name}-unquoted"]["pooled"] = {f"{split}/{row}": r for split in splits
                                               for row, r in data[f"{name}-unquoted"][split].items()}  # fmt: skip
-    print("| Model | Split | Papers | Fields | Field accuracy (95% CI) | Exact | Passed | Tool calls | Leaks |")
-    print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+    print("| Model | Split | Papers | Fields | Field accuracy (95% CI) | Exact | Passed | Tool calls | Timeouts | "
+          "Call limit | Seconds | Leaks |")  # fmt: skip
+    print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for name, splits in data.items():
         for split in shown:
             d = describe(splits[split])
             print(f"| {name} | {split} | {d['papers']} | {d['fields']:.0f} | {100 * d['accuracy']:.1f}% "
                   f"({100 * d['ci'][0]:.1f}-{100 * d['ci'][1]:.1f}) | {d['exact']} | {d['passed']} | "
-                  f"{d['calls']:.1f} | {d['leaks']} |")  # fmt: skip
+                  f"{d['calls']:.1f} | {d['timeouts']} | {d['call_limit']} | {d['seconds']:.0f} | "
+                  f"{d['leaks']} |")  # fmt: skip
     if args.pairs:
         print("\n| A vs B | Split | Papers | Field acc. A / B | Diff (fields/paper, 95% CI) | Papers A+/B+ | "
               "Perm. p | Exact A-only/B-only | McNemar p |")  # fmt: skip

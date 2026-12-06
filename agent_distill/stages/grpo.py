@@ -153,14 +153,21 @@ class HarnessCaptureSession:
 
     # Loop-owning extensions ---------------------------------------------------------------------
     def wait_for_completion(self, timeout_s: float | None = None) -> int:
+        code = self._complete()
+        if self.result is not None:  # every scored rollout, trained or dropped (the pilot's denominator)
+            summary = rollout_summary(self.factory.task.row_id(self.row), self.episode, self.result, self.failure)
+            print(f"[rollout] {json.dumps(summary)}", flush=True)
+        return code
+
+    def _complete(self) -> int:
         try:
             asyncio.run(self._run())
         except Exception as exc:  # infrastructure failures make the rollout unscorable
             self.failure = f"infrastructure: {type(exc).__name__}: {exc}"
             logger.warning("rollout %s failed: %s", self.factory.task.row_id(self.row), self.failure)
             return 1
-        # A model request the proxy could not serve (e.g. a 404 for a policy adapter already unloaded) ends the episode
-        # with no answer through no fault of the policy: drop it as unscorable instead of training on a 0.
+        # A model request the proxy could not serve (e.g. a 404 for a policy adapter TRL already unloaded) ends the
+        # episode with no answer through no fault of the policy: drop it as unscorable instead of training on a 0.
         errors = upstream_errors(self.factory.capture.registry.get(self.capture_id))
         if errors:
             self.failure = f"infrastructure: {errors} upstream model error(s) during the episode"
@@ -232,6 +239,21 @@ def upstream_errors(session: Any) -> int:
     """Model requests of a capture session the proxy could not serve (0 when the session is gone: the capture check
     that follows drops those rollouts anyway)."""
     return int(getattr(session, "upstream_errors", 0) or 0) if session is not None else 0
+
+
+def rollout_summary(row_id: str, episode: Any, result: Any, dropped: str | None = None) -> dict[str, Any]:
+    """One rollout's slim summary for the job log (row id, reward, scores, tool calls, time; never the trajectory):
+    what a reward-weight pilot compares across runs. `dropped`: why the rollout was not trained on (None: trained)."""
+    return {
+        "row_id": row_id,
+        "reward": result.reward,
+        "passed": result.passed,
+        "scores": result.scores,
+        "tool_calls": episode.tool_calls,
+        "seconds": None if episode.elapsed_seconds is None else round(episode.elapsed_seconds, 1),
+        "failure": (episode.failure or "")[:80] or None,
+        "dropped": (dropped or "")[:80] or None,
+    }
 
 
 class HarnessCaptureFactory:

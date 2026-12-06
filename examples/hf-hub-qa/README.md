@@ -1138,7 +1138,7 @@ Library changes made for this run, each tested:
 - `[grpo] flavor` and `[probe] flavor` overrides.
 - The `simple` backend's default LoRA targets are the profile's SFT modules. It loads Qwen3.5 text-only, where the TRL
   regex `.*language_model.*` matched nothing: the first pilot failed with `NoMatchingPeftModuleError`.
-- Rollouts whose capture saw an upstream model error are dropped, not scored 0 (ported from 361f203). TRL async's
+- Rollouts whose capture saw an upstream model error are dropped, not scored 0 (the fix #53 merged; this branch carried an early port of it). TRL async's
   adapter-unload race does not reach the synchronous `simple` backend: a step's rollouts all finish before any adapter
   is unloaded. The pilot and run logs show no failed chat completions and no dropped rollouts.
 

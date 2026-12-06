@@ -412,6 +412,9 @@ class GRPORun:
     # sharing it (`--vllm-device 0 --train-device 0 --gpu-memory-utilization 0.3`), as the OPD stage does.
     flavor: str = ""
     use_probe: bool = True  # train on the difficulty probe's qualified rows (difficulty/ in the eval dataset)
+    # The policy the probe and GRPO start from, and the base GRPO's adapter merges into: a Hub model id (e.g. the
+    # untrained student, for GRPO with no SFT step). Default: the run's own merged SFT checkpoint (`sft-merged`).
+    start: str = ""
 
 
 @dataclass

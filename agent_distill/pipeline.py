@@ -289,6 +289,11 @@ def common_args(run: Run) -> list[str]:
     ]
 
 
+def grpo_start(run: Run) -> str:
+    """The policy the probe and GRPO start from: `[grpo] start`, else the run's merged SFT checkpoint."""
+    return run.config.grpo.start or run.repo("sft-merged")
+
+
 def eval_models(run: Run) -> dict[str, str]:
     """label -> "model[+adapter]": explicit `[eval] models`, else the run's variants."""
     settings = run.config.eval
@@ -298,7 +303,7 @@ def eval_models(run: Run) -> dict[str, str]:
     known = {
         "base": student.model,
         "sft": f"{student.model}+{run.repo('lora')}",
-        "grpo": f"{run.repo('sft-merged')}+{run.repo('grpo-lora')}",
+        "grpo": f"{grpo_start(run)}+{run.repo('grpo-lora')}",
         "opd": f"{student.model}+{run.repo('opd-lora')}",
     }
     return {variant: known[variant] for variant in settings.variants if variant in known}
@@ -694,7 +699,7 @@ def merge_jobs(
 
 
 def grpo_jobs(run: Run, rev: str) -> list[jobs.Job]:
-    """GRPO from the merged SFT checkpoint in the run's harness (two GPUs: vLLM + trainer)."""
+    """GRPO from the merged SFT checkpoint (or `[grpo] start`) in the run's harness (two GPUs: vLLM + trainer)."""
     student = student_profile(run)
     grpo, settings = student.grpo, run.config.grpo
     args = [
@@ -702,7 +707,7 @@ def grpo_jobs(run: Run, rev: str) -> list[jobs.Job]:
         "--student",
         jobs.q(run.config.student),
         "--model",
-        jobs.q(run.repo("sft-merged")),
+        jobs.q(grpo_start(run)),
         "--hub-model-id",
         jobs.q(run.repo("grpo-lora")),
         *model_collection_args(run, "grpo-lora"),
@@ -714,8 +719,8 @@ def grpo_jobs(run: Run, rev: str) -> list[jobs.Job]:
         str(run.config.eval.timeout),
         "--max-tool-calls",
         str(run.config.eval.max_tool_calls),
-        "--traces-repo",
-        jobs.q(run.repo("traces")),
+        # The SFT traces' harness must match GRPO's; with `[grpo] start` there is no SFT step to check.
+        *([] if settings.start else ["--traces-repo", jobs.q(run.repo("traces"))]),
         *image_vllm(student),
         *([] if student.serve.vllm == "image" else ["--vllm-version", jobs.q(student.serve.vllm_version)]),
         *vllm_override(run),
@@ -839,7 +844,7 @@ def opd_jobs(run: Run, rev: str) -> list[jobs.Job]:
 
 
 def grpo_merge_jobs(run: Run, rev: str) -> list[jobs.Job]:
-    return merge_jobs(run, rev, "grpo-lora", "grpo-merged", base=run.repo("sft-merged"))
+    return merge_jobs(run, rev, "grpo-lora", "grpo-merged", base=grpo_start(run))
 
 
 def probe_prefixes(run: Run) -> list[str]:
@@ -849,7 +854,8 @@ def probe_prefixes(run: Run) -> list[str]:
 
 
 def probe_jobs(run: Run, rev: str) -> list[jobs.Job]:
-    """The difficulty probe: the merged SFT policy, K attempts per train row at the GRPO sampling temperature."""
+    """The difficulty probe: GRPO's starting policy (the merged SFT one by default), K attempts per train row at the
+    GRPO sampling temperature."""
     student = student_profile(run)
     settings, probe = run.config.probe, student.probe
     prefixes = probe_prefixes(run)
@@ -891,9 +897,7 @@ def probe_jobs(run: Run, rev: str) -> list[jobs.Job]:
         ]
         minutes = VLLM_STARTUP_MINUTES + sample / shards * k * EVAL_MINUTES_PER_EPISODE / max(1, probe.concurrency)
         built.append(
-            served_job(
-                run, rev, "probe", f"{run.name}-probe-{index}", run.repo("sft-merged"), "", "probe", args, minutes
-            )
+            served_job(run, rev, "probe", f"{run.name}-probe-{index}", grpo_start(run), "", "probe", args, minutes)
         )
     return built
 
@@ -902,12 +906,21 @@ def artifacts(run: Run) -> list[tuple[str, str, str]]:
     """(repo, type, collection note) of everything a run publishes."""
     pair = " -> ".join(p for p in (run.config.teacher, run.config.student) if p)
     prefix = f"{run.task.name}, {pair}, {harness_id(run)}"
+    start = run.config.grpo.start
     return [
         (run.repo("traces"), "dataset", f"{prefix}: teacher traces with agent-trace sessions"),
         (run.repo("lora"), "model", f"{prefix}: student SFT LoRA adapter"),
         (run.repo("sft-merged"), "model", f"{prefix}: student SFT merged checkpoint"),
-        (run.repo("grpo-lora"), "model", f"{prefix}: student GRPO LoRA adapter (from the SFT merge)"),
-        (run.repo("grpo-merged"), "model", f"{prefix}: student SFT + GRPO merged checkpoint"),
+        (
+            run.repo("grpo-lora"),
+            "model",
+            f"{prefix}: student GRPO LoRA adapter (from {start + ', no SFT' if start else 'the SFT merge'})",
+        ),
+        (
+            run.repo("grpo-merged"),
+            "model",
+            f"{prefix}: student {'GRPO (no SFT)' if start else 'SFT + GRPO'} merged checkpoint",
+        ),
         (run.repo("opd-lora"), "model", f"{prefix}: student OPD LoRA adapter (on-policy distillation)"),
         (run.repo("opd-rollouts"), "dataset", f"{prefix}: the student's on-policy distillation rollouts"),
         (run.repo("eval"), "dataset", f"{prefix}: evaluation episodes (and the difficulty probe)"),
