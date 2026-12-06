@@ -3,6 +3,8 @@
 # merge), with the setup of `run-mixed-27b-grpo-eval-facts.toml`: all 377 `test` rows of
 # `agent-distillation-hf/hf-hub-facts-v2`, 1 episode, 300 s, 15 calls, evaluation decoding (temperature 0.6, top-p 0.95,
 # top-k 20), `pi@1.6.0`, vLLM 0.34.0. Step 24 is the published final student (`grpo-mixed`, 314/377).
+# `sft-merged` (step 0: the merged #44 checkpoint GRPO started from, no GRPO adapter) is the control; it ran on the
+# first 150 rows only (`--set eval.limit=150`, budget), and the step-12 job was cancelled to pay for it.
 #
 #   distill run examples/hf-hub-qa/run-mixed-27b-grpo-eval-facts-checkpoints.toml --dry-run
 task = "."
@@ -28,6 +30,7 @@ flavor = "a100-large"
 job_timeout = "100m"  # the final student took ~65 min
 
 [eval.models]
+# sft-merged = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged"  (the control; see above)
 step-4 = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged+agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-lora/checkpoint-4"
 step-8 = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged+agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-lora/checkpoint-8"
 step-12 = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged+agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-lora/checkpoint-12"
