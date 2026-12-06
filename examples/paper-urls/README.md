@@ -216,6 +216,90 @@ In `agent-distillation-hf`, in the [URL extraction · Qwen3.5](https://huggingfa
 - Evaluations and the probe: [`qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-eval). Labels: `grpo` (`test_hard`), `base-think`, `pilot2-w20`, `pilot2-w40` (validation), `pilot-w20` (validation, the discarded first pilot) and `probe/`.
 - The pilots' and the smoke run's adapters are in the collection as well, under `-w20-pilot…`, `-w40-pilot…` and `-smoke` names.
 
+## GLM-5.3 traces with quoted URLs recovered (December 2026)
+
+In #51, GLM-5.3 wrapped its URLs in quotes in 628 of 2,929 trace episodes, so the strict `URLFindings` schema refused them and only 1,271 traces were accepted. This run recovers those traces without loosening any rubric and retrains #51's url-extraction-style Qwen3.5-4B arm on the larger set. Configs: `run-glm53-v2-teacher-unquoted.toml` (the trace set), `run-qwen35-4b-v2-glm53-unquoted.toml` (the student).
+
+### Recovering the traces: repair, not re-collection
+
+OpenCode checks the submission against the schema after the episode ends. It answered every quoted submission with "Structured output captured successfully.", so nothing the teacher saw depended on the quotes. `repair_quoted_urls.py`:
+
+- strips one matched pair of double quotes from a URL field (`"\"https://…\""` → `"https://…"`) in the final `StructuredOutput` call, its submit event and the stored answer. Nothing else in any episode changes;
+- rescores every episode with the unchanged rubric set (eval mode, the 20-call trace limit). Unrepaired episodes reproduce their stored verdict exactly, or the script stops;
+- marks each repaired record with `metadata.answer_repair` (fields, original error).
+
+Of the 628 quoted episodes, 627 had a matched pair. One has an opening quote and no closing one, and stays rejected. 448 of the 627 pass once unquoted. The other 179 fail on their own merits: wrong URLs or protocol breaks. **Accepted traces: 1,271 → 1,719.** By difficulty tier, the repair adds 7 traces in tier 0 (16 → 23 of 162 rows), 285 in tier 1, 152 in tiers 2–6 and 4 in tier 7. So it helps the hard tiers, but most recovered traces are still tier 1.
+
+The alternative was a "bare URLs" line in the teacher's prompt, with only the rejected rows re-collected. Its 20-row pilot ($0.16) on rows GLM-5.3 had quoted: 4 of 20 episodes still quoted their URLs, and 12 of 20 were accepted. The repair accepts 15 of the same 20. Re-collected traces would also carry a system prompt the student never sees at evaluation, because SFT trains on each record's own system message.
+
+### Student: the same recipe as #51, with two GRPO changes
+
+SFT (one epoch, now 108 steps), the difficulty probe (the same 600 train rows, 4 attempts) and GRPO v3 (150 steps, lr 2e-5, tier 7 out, tiers 0 and 2–6 drawn twice) run exactly as in #51's url-extraction-style arm. Two GRPO settings differ:
+
+- **#53's fix for the adapter-unload 404s, with `--max-staleness 8`.** Rollouts with an upstream model error are dropped instead of trained on as 0. 3 of 1,144 rollouts were dropped: 2 for upstream errors, 1 because its capture session vanished. #51's run of this arm logged 98 404s.
+- **`--allow-small-pool`.** The new SFT policy solves more of the probe rows: 272 of 600 every time, against 77 never. Only 251 rows qualified (solved 1–3 times; #51: 348), 248 of them outside tier 7. That is fewer than the 300 prompts of 150 steps × 2, so rows repeat about 1.2 times, as in #51's thinking arm.
+
+### Results on `test_hard`
+
+| Model | Field accuracy | Exact (of 175) | Passed | Tool calls | Call limit hit | Timeouts | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| base, url-extraction serving | 64.7% (57.2–72.1) | 103 | 35 | 11.7 | 69 | 16 | 44 |
+| #51: GLM-5.3 SFT (1,271 traces) | 66.5% (59.1–74.0) | 103 | 77 | 8.0 | 14 | 3 | 47 |
+| #51: GLM-5.3 SFT + GRPO | 72.9% (66.5–79.6) | 107 | 92 | 4.6 | 0 | 0 | 13 |
+| url-extraction GLM-5.2 SFT v2 (re-run) | 76.2% (68.8–83.3) | 120 | 98 | 6.8 | 15 | 2 | 20 |
+| url-extraction GLM-5.2 SFT v2 + GRPO v3 (re-run) | 78.1% (71.7–84.4) | 122 | 110 | 4.4 | 2 | 0 | 12 |
+| **GLM-5.3 SFT, 1,719 traces** | **78.4% (71.4–85.1)** | **124** | 103 | 6.7 | 8 | 1 | 44 |
+| GLM-5.3 SFT + GRPO, 1,719 traces | 75.1% (68.0–82.2) | 115 | 99 | 5.7 | 3 | 1 | 37 |
+| #53: base-think + GRPO (call economy, thinking serving) | 85.9% (79.2–92.2) | 142 | 116 | 5.6 | 4 | 3 | 67 |
+| GLM-5.3 teacher (strict) | 74.7% (67.7–81.8) | 123 | 61 | 10.8 | 39 | 9 | 38 |
+| GLM-5.3 teacher, quoted URLs unquoted (diagnostic) | 85.1% (78.8–91.4) | 139 | 61 | 10.8 | 39 | 9 | 38 |
+
+The teacher rows are #51's records, unchanged: this run collected no new teacher episodes.
+
+| A vs B | Field acc. A / B | Δ fields / paper (95% CI) | Permutation p | Exact A-only / B-only (McNemar p) |
+|---|---:|---:|---:|---:|
+| **SFT, 1,719 vs #51 SFT, 1,271** | 78.4% / 66.5% | +0.18 (+0.09 to +0.29) | 6e-4 | 37 / 16 (0.005) |
+| SFT, 1,719 vs base | 78.4% / 64.7% | +0.21 (+0.09 to +0.33) | 4e-4 | 43 / 22 (0.01) |
+| SFT, 1,719 vs GLM-5.2 SFT v2 | 78.4% / 76.2% | +0.03 (−0.06 to +0.13) | 0.54 | 26 / 22 (0.67) |
+| SFT, 1,719 vs GLM-5.2 SFT v2 + GRPO v3 | 78.4% / 78.1% | +0.01 (−0.09 to +0.10) | 1.0 | 26 / 24 (0.89) |
+| SFT, 1,719 vs teacher, unquoted | 78.4% / 85.1% | −0.10 (−0.20 to −0.01) | 0.05 | 18 / 33 (0.05) |
+| SFT, 1,719 vs #53 base-think + GRPO | 78.4% / 85.9% | −0.11 (−0.18 to −0.05) | 0.003 | 8 / 26 (0.003) |
+| SFT + GRPO, 1,719 vs its SFT | 75.1% / 78.4% | −0.05 (−0.13 to +0.02) | 0.25 | 16 / 25 (0.21) |
+| SFT + GRPO, 1,719 vs #51 SFT + GRPO | 75.1% / 72.9% | +0.03 (−0.05 to +0.11) | 0.50 | 26 / 18 (0.29) |
+| SFT + GRPO, 1,719 vs base | 75.1% / 64.7% | +0.16 (+0.04 to +0.28) | 0.01 | 41 / 29 (0.19) |
+| SFT + GRPO, 1,719 vs GLM-5.2 SFT v2 + GRPO v3 | 75.1% / 78.1% | −0.05 (−0.12 to +0.03) | 0.30 | 17 / 24 (0.35) |
+| SFT + GRPO, 1,719 vs teacher (strict) | 75.1% / 74.7% | +0.01 (−0.10 to +0.12) | 1.0 | 28 / 36 (0.38) |
+| SFT + GRPO, 1,719 vs teacher, unquoted | 75.1% / 85.1% | −0.15 (−0.25 to −0.07) | 0.002 | 15 / 39 (0.002) |
+| SFT + GRPO, 1,719 vs #53 base-think + GRPO | 75.1% / 85.9% | −0.17 (−0.24 to −0.09) | 5e-5 | 8 / 35 (4e-5) |
+
+### Findings
+
+- **The recovered traces make SFT work.** SFT on 1,719 traces scores 78.4% on `test_hard`, 11.9 points above #51's SFT on 1,271 (p = 6e-4) and 13.7 above the base (p = 4e-4). That matches url-extraction's GLM-5.2 students, SFT (76.2%, p = 0.54) and SFT + GRPO v3 (78.1%, p = 1.0). With the same recipe, GLM-5.3's traces are now as good a teacher signal as GLM-5.2's.
+- **GRPO adds nothing on top.** SFT + GRPO scores 75.1%, 3.3 points below its SFT (p = 0.25). It uses fewer tool calls (6.7 → 5.7) and hits the call limit less (8 → 3). Over training, the trained rollouts' field accuracy (84% → 85% → 73% → 78% → 81% in fifths) and tool calls (about 5) stayed flat. The stronger SFT policy leaves a smaller, easier-to-saturate probe pool: 251 rows, drawn about 1.2 times each. Some rollouts also lost `hf papers` calls to 429 rate limits from the shared job IP, which turns a correct search into a failed one. #51's 6.4-point GRPO gain on this arm was measured with the 404 bug, so it is not directly comparable.
+- **The gap to the teacher narrows but does not close.** The best student of this arm (SFT, 78.4%) is 6.7 points below the teacher's unquoted 85.1% (p = 0.05), against 18.6 points for #51's SFT. It is level with the strict teacher, which loses 19 papers to quoting. #53's GRPO from the untrained thinking model (85.9%, a different serving mode and a call-economy reward) stays well ahead of both (p = 0.003 vs SFT).
+
+### Runs and cost
+
+$51.06 in total, billed to `huggingface`; the cap was $80.
+
+| Item | Cost |
+|---|---:|
+| Option (a) pilot: 20 GLM-5.3 episodes | $0.16 |
+| Trace repair (CPU, local) | $0 |
+| SFT, 108 steps on one H200 (5.97 h) | $29.83 |
+| Merges (SFT and GRPO, a100-large) | $0.18 |
+| Probe (4 shards on h200, 1.85 h) | $9.25 |
+| GRPO (0.82 h on 2× H200) | $8.21 |
+| `test_hard` evals (SFT, SFT + GRPO) | $3.43 |
+
+### Artifacts
+
+In `agent-distillation-hf`. Models and datasets are public after the credential scan; raw harness logs and the code snapshot stay private.
+
+- Traces ([URL extraction](https://huggingface.co/collections/agent-distillation-hf/url-extraction-6b0a9eccda28faaa08678ddb)): [`paper-urls-v2-glm-53-unquoted-opencode-124-traces`](https://huggingface.co/datasets/agent-distillation-hf/paper-urls-v2-glm-53-unquoted-opencode-124-traces), with the repair recorded in its card.
+- Student ([URL extraction · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/url-extraction-qwen35-6b0a9ecc13450a8df1855048)): [`qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-lora`](https://huggingface.co/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-lora), [`-sft-merged`](https://huggingface.co/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-sft-merged), [`-grpo-lora`](https://huggingface.co/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-grpo-lora), [`-grpo-merged`](https://huggingface.co/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-grpo-merged).
+- Evaluations and the probe: [`qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-eval`](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-paper-urls-v2-glm-53-unquoted-opencode-124-eval). Labels: `sft`, `grpo` (`test_hard`) and `probe/`.
+
 ## Task and rubrics
 
 | File | Role |
@@ -227,6 +311,7 @@ In `agent-distillation-hf`, in the [URL extraction · Qwen3.5](https://huggingfa
 | `system_prompt.txt` | Exact `url-extraction` prompt for OpenCode 1.2.4 (`system_prompt_v2.txt` for 2.3.2) |
 | `task_v2_calls_w20.py`, `task_v2_calls_w40.py` | `task_v2.py` with the train-only `call_economy` term in the GRPO reward (weights 0.20 and 0.40) |
 | `analyze_glm53.py` | Field accuracy, tool calls, timeouts and paired tests of the GLM-5.3 runs and later `test_hard` runs (`--unquote`: the teacher's quoted-URL diagnostic) |
+| `repair_quoted_urls.py` | Copies a trace dataset with GLM-5.3's quoted-URL submissions unquoted and every episode rescored by the unchanged rubrics (`metadata.answer_repair`) |
 | `pilot_rollouts.py` | Compares GRPO runs from the per-rollout summaries in their job logs |
 | `parity/tier1.py`, `tier2.py` | Automated Tier 1 and Tier 2 parity checks |
 | `parity/make_fixture.py` | Generates `tests/fixtures/paper_urls_published.jsonl` (12 real records checked in CI) |
