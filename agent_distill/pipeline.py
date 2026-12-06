@@ -748,7 +748,7 @@ def grpo_jobs(run: Run, rev: str) -> list[jobs.Job]:
             "grpo",
             f"{run.name}-grpo"[:90],
             grpo.image,
-            grpo.flavor,
+            settings.flavor or grpo.flavor,
             timeout,
             command,
             expected_minutes=jobs.timeout_minutes(timeout) * 0.75,

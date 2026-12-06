@@ -407,6 +407,7 @@ class ReplayRun:
 @dataclass
 class GRPORun:
     args: list[str] = field(default_factory=list)  # appended after the recipe defaults and the profile's args
+    flavor: str = ""  # default: the student profile's
     timeout: str = ""  # default: the student profile's
     use_probe: bool = True  # train on the difficulty probe's qualified rows (difficulty/ in the eval dataset)
     # The policy the probe and GRPO start from, and the base GRPO's adapter merges into: a Hub model id (e.g. the
