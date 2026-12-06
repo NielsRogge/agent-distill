@@ -28,7 +28,7 @@ split = "train"
 sample = 320  # of 1,162 factual + 240 open-ended train rows: ~265 factual and ~55 open-ended
 k = 4
 shards = 2
-timeout = "150m"
+timeout = "120m"  # ~640 episodes per shard took ~1.4 h at yesterday's rate; worst case $10
 flavor = "a100-large"
 
 [grpo]
@@ -61,7 +61,7 @@ max_tool_calls = 20
 
 [budget]
 # Per-stage caps (the pipeline checks each stage's jobs against them; never --over-budget without asking):
-# probe ~$10 GPU (2 x 150 min A100) / ~$5 judge; GRPO $12 GPU expected (4 h timeout is the worst case) / $7 judge.
+# probe $10 GPU worst case (2 x 120 min A100) / ~$5 judge; GRPO $12 GPU expected (4 h timeout is the worst case) / $7 judge.
 traces_usd = 0
 judge_usd = 7
 gpu_usd = 25
