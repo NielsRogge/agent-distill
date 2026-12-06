@@ -1088,7 +1088,22 @@ Qwen3.5-4B (thinking on, the `qwen3.5-4b-think` profile's decoding):
 from the base. Its checkpoints, served as adapters on the start checkpoint (which is the base), are the only
 measurement of that training. Factual CLI with evaluation decoding, on the rows every checkpoint finished:
 
-CHECKPOINT_TABLE
+| Factual CLI, 244 rows common to all | Passed | vs untrained base, exact McNemar | `curl` episodes | Skill reads | Calls | Call-limit hits | `hf_errors` |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| Untrained base (#54's `grpo-merged`) | 202 (82.8%) | — | 70 (29%) | 1 | 6.39 | 30 | 1.59 |
+| GRPO step 4 | 209 (85.7%) | 25 / 18, p = 0.36 | 73 (30%) | 0 | 5.80 | 16 | 1.42 |
+| GRPO step 8 | 214 (87.7%) | 30 / 18, p = 0.11 | 61 (25%) | 1 | 5.83 | 13 | 1.55 |
+| GRPO step 16 | 227 (93.0%) | **34 / 9, p = 1.7e-4** | 25 (10%) | 0 | 4.66 | 4 | 1.57 |
+| #44 (base + adapter) | 235 (96.3%) | 36 / 3, p = 3.6e-8 | 4 (2%) | 143 | 3.36 | 3 | 0.17 |
+
+- **What the evaluations covered:** the checkpoints ran on 2026-12-06 with the setup of `run-mixed-27b-grpo-eval-facts.toml`, as LoRA adapters on the start checkpoint (`run-mixed-27b-grpo-eval-facts-checkpoints.toml`, adapters read from `org/name/checkpoint-N`).
+  - The jobs stopped at their 100-minute timeouts after 244–286 of 377 rows, so the table uses the rows every model finished.
+  - The step-12 job was cancelled to pay for a control that the byte check later made unnecessary. Step 24 (the final LoRA) was never evaluated as a LoRA: its "evaluation" served the broken merge.
+- **What GRPO from the base did:** far from causing the `curl` habit, it reduced it.
+  - Step by step, GRPO from the base raised factual CLI from 82.8% to 93.0% (significant at step 16) and halved the calls. It cut call-limit hits from 30 to 4 and `curl` episodes from 29% to 10%.
+  - It never brought back the skill reads or the low CLI-rejection rate that SFT on teacher traces gives #44.
+  - Diagnosis spend: about $15 of a $20 cap (3 × 100 min, plus the cancelled step-12 and control jobs, on A100).
+
 
 **The run as executed** (kept for the record; its premises about the start no longer hold):
 - **Probe:** 480 train rows × 4 at temperature 0.8, of the base. Factual: 84% of episodes passed, 158 rows
@@ -1100,7 +1115,7 @@ CHECKPOINT_TABLE
   - 24 steps × 4 prompts × 8 rollouts in 2 h 11 min. Every group carried signal, the importance ratio was 1.000 and
     KL to the start grew to 3.5e-3 per token.
   - Mean reward over steps 1–8 / 9–16 / 17–24: 0.74 / 0.80 / 0.82, at 8.9 / 6.8 / 6.7 calls per rollout.
-- **Spend:** about $53 of the $70 cap for the run, and about $14 for the checkpoint diagnosis (cap $20).
+- **Spend:** about $53 of the $70 cap for the run, and about $15 for the checkpoint diagnosis (cap $20).
 
 **Library changes from this run that stand:** `Task.row_limits` / `limits_for` (per-row limits in the probe, eval and
 GRPO), `[grpo]` / `[probe]` flavor overrides, the `simple` backend's text-only LoRA targets, and eval adapters
