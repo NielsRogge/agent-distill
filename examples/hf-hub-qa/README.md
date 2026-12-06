@@ -30,10 +30,10 @@ Full-CoT SFT on the remaining splits: **369/377 (97.9%)** on full `test` (`98.9%
   - Scores 148/150 on `test[:150]` (3 ahead / 0 behind recipe (a), `p = 0.25`, not significant; both get 148/150 on `fact_correct`, with the 3 differences being grounding misses on recipe (a)). Because it changes data volume, zero-error curation, target format, and schedule at once, the difference cannot be attributed to full-CoT targets alone.
   - On the 51 open-ended judged questions (`run-think-fullcot-judged.toml`), it drops to **26/51 (51.0%)** vs. GLM-5.3's **43/51 (84.3%)**: 3 epochs on terse factoid lookups without KL replay over-specializes the 4B model, causing 11/25 failures to hit the 20-call limit on broad prompts and 13/25 to miss the quality bar. Recipe (a), with KL replay, scores **33/51 (64.7%)** there (12 ahead / 5 behind full-CoT, `p = 0.14`): the direction #21 predicted, but not significant at 51 questions; the thinking base scores **31/51 (60.8%)** there (see the tables below).
 - **Open-ended comparisons need more than the 51 seed questions:** at 51 questions and one episode only differences of about 10 questions are detectable, and F2 alone scored 30-36 there on three days, mostly from agent sampling. On seed + 153 held-out `test` questions with 2 episodes each, F2 with Qwen3.5-397B-A17B open-ended traces beats F2 by 12 points (0.755 vs 0.632, p < 0.001), and F2 beats recipe (a) by 11 (see [Reliable open-ended evaluation](#reliable-open-ended-evaluation-judge-noise-a-held-out-test-split-and-repeated-episodes-run-repeated-judgedtoml)). Qwen3.5-27B open-ended traces do as well as the 397B's: 0.787, +6.5 of 204 over the 397B-trace student, not significant (see [Qwen3.5-27B as open-ended SFT teacher](#qwen35-27b-as-open-ended-sft-teacher-f2-recipe-run-qwen35-27b-open-ended-tracestoml-run-think-mixed-grounded-27btoml-run-repeated-judged-27btoml)).
-- **Mixed-pool GRPO did not fix F3's forgetting:** GRPO from the 27B-trace student on a ~1:1 factual / open-ended pool,
-  with a KL anchor, lost 51 factual CLI rows (314/377) and 29.5 of 204 open-ended questions (0.642, the untrained
-  level), and made more calls. The student swapped the `hf` CLI for `curl` scraping (see [Mixed-pool GRPO from
-  #44](#mixed-pool-grpo-from-44-run-mixed-27b-grpotoml-a-negative-result)). OPD remains the better follow-up.
+- **Merge bug: F3's and #54's GRPO started from the untrained base.** The merge stage dropped text-only LoRA adapters
+  and published the base as `…-sft-merged`. F3's "open-ended GRPO causes factual forgetting" and #54's "mixed-pool
+  GRPO from #44 failed" are withdrawn: neither started from the SFT model, and #54's evaluations measured the base
+  itself. GRPO from #44 remains untested. See [the merge-stage bug](#merge-stage-bug-recipe-a-adapters-merged-as-the-untrained-base).
 - **Why non-thinking base struggles with a shell:** with thinking off, base Qwen3.5-4B ignores the `hf-cli` skill (2% of episodes), writes `curl`/Python scrapers (130/150 episodes), and runs out of calls (40/150). Action-only SFT lifts it by +30.7 points (62 fixed / 16 broken, `p = 1.5e-7`) to match the MCP SFT student (78.0% vs. 80.0%), though recursive file counts (`gguf_count` 6/15, `safetensors_count` 5/15) remain hard without thinking or GRPO.
 
 ### Per-template breakdown (`test[:150]`)
@@ -109,6 +109,13 @@ Paired comparisons, exact two-sided McNemar (mixed only / other only):
 Spend: $14.19 teacher traces + ~$2 judge + ~$20 GPU (SFT ~$10.5, 377-row eval ~$7.2, judged eval ~$2.2). Datasets: [`agent-distillation-hf/hf-hub-questions-train`](https://huggingface.co/datasets/agent-distillation-hf/hf-hub-questions-train), [`…-open-ended-…-traces`](https://huggingface.co/datasets/agent-distillation-hf/cursor-qwen35-4b-think-hf-hub-qa-open-ended-glm-53-pi-160-traces). Adapter: [`…-cfx-a-mixed-…-lora`](https://huggingface.co/agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-hf-hub-qa-v2-glm-53-pi-160-lora). Evaluations: [`…-cfx-a-mixed-…-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-hf-hub-qa-v2-glm-53-pi-160-eval) and [`…-cfx-a-mixed-…-judged-…-eval`](https://huggingface.co/datasets/agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-hf-hub-qa-judged-glm-53-pi-160-eval). <!-- pragma: allowlist secret -->
 
 ### Closing the open-ended gap: strict-grounding ablations and open-ended GRPO
+
+> **Correction (2026-12-06), F3:** F3's GRPO started from `…-mixed-open-ended-grpo-pi-160-sft-merged`, which is
+> byte-identical to the untrained Qwen3.5-4B: the merge stage dropped the mixed SFT adapter (see [the merge-stage
+> bug](#merge-stage-bug-recipe-a-adapters-merged-as-the-untrained-base)). Its probe therefore measured the base, and
+> its GRPO evaluations (317/377, 34/51) are GRPO from the untrained base, not from the mixed SFT. The comparisons with
+> the mixed SFT below (`+8/-56`, "task-forgetting", "stopped reading `SKILL.md`") compare GRPO-from-base with the SFT
+> model. They do not show that GRPO made the SFT model forget. F1 and F2 are unaffected.
 
 Following the confabulation diagnosis above, three targeted CLI follow-ups tested (1) inference-time grounding instructions alone, (2) rewriting the 205 open-ended teacher answers to be strictly tool-grounded before SFT, and (3) on-policy GRPO directly on `open_ended.py` starting from the mixed SFT checkpoint:
 
@@ -1046,121 +1053,105 @@ Artifacts:
   - [CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-skill-27b-hf-hub-qa-pi-160-eval);
   - [open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-skill-27b-hf-hub-qa-judged-repeated-pi-160-eval).
 
-### Mixed-pool GRPO from #44 (`run-mixed-27b-grpo.toml`): a negative result
+### Mixed-pool GRPO from #44 (`run-mixed-27b-grpo.toml`): retracted, the merge dropped the adapter
 
-F3 trained GRPO on open-ended prompts only and lost 12.7 points of factual CLI. This run tests the obvious fix: GRPO from
-the #44 student (78.7% open-ended, ~97% factual CLI) on a prompt pool that mixes both kinds, with a KL anchor to #44.
-- **Probe:** the #44 merge played 480 sampled train rows (394 factual of `hf-hub-facts-v2`, 86 of
-  `hf-hub-questions-train`) 4 times at the GRPO temperature (0.8).
-  - Factual: 84% of episodes passed; pass/4 histogram {0: 9, 1: 10, 2: 42, 3: 106, 4: 227}, so 158 rows qualified.
-  - Open-ended: 63% passed; histogram {0: 7, 1: 14, 2: 16, 3: 24, 4: 25}, so 54 rows qualified.
-  - Open-ended rows were repeated 3 times, so draws were about 1:1 (158 : 162).
-- **Same rows, same rules:** every row played and was scored as its evaluation is. Factual rows ran at 300 s / 15 calls
-  with `rubrics.py`. Open-ended rows ran at 600 s / 20 calls with `judged_rubrics.py` and the Gemini judge. This uses
-  the new `Task.row_limits` (`mixed.py`); before it, GRPO gave every row one set of limits.
-- **Reward:** the task's rubric sets, with the factual efficiency bonus they already had. The only train/eval difference
-  is a new `train_only` rubric: up to +0.05 × (1 − calls / 20) on a passing open-ended episode. The parity test checks
-  that evaluation scores equal `judged.py`'s exactly.
-- **Training:** the `simple` GRPO backend (not TRL async), so a KL penalty to #44 could be used (β 0.04). vLLM and the
-  trainer shared one H200, and LoRA r32 was trained on the #44 merge.
-  - 24 steps of 4 prompts × 8 rollouts at lr 1e-5: 768 rollouts in 2 h 11 min.
-  - Every rollout was scored and every group carried signal. The importance ratio stayed at 1.000.
-  - KL to #44 grew from 4.5e-4 to 3.5e-3 per token. About 46k of ~1M rollout tokens were dropped because their
-    sequence exceeded the 49,152-token training window.
-  - Mean reward over steps 1–8 / 9–16 / 17–24 was 0.74 / 0.80 / 0.82, at 8.9 / 6.8 / 6.7 calls per rollout. Each step
-    draws a different mix of kinds, so this trend is only suggestive.
-  - A 3-step pilot on the same settings ran first (`…-pilot-grpo-lora`). It found the LoRA-target fix below and measured
-    about 300 s per step.
+> **Correction (2026-12-06).** This run never trained or evaluated #44.
+> - **The bug:** the `merge` stage loaded Qwen3.5-4B with the multimodal class (`model.language_model.layers.*`). The
+>   #44 adapter, like every recipe-(a) thinking adapter, is trained on the text-only class (`model.layers.*`). PEFT
+>   placed none of its 496 LoRA tensors and only warned ("Found missing adapter keys"). `merge_and_unload` then
+>   published the untrained base as `…-sft-merged`.
+> - **Verification:** a LoRA-targeted tensor (`layers.3.mlp.down_proj`) is byte-identical to `Qwen/Qwen3.5-4B` in
+>   that repo and in `…-grpo-merged`, which the GRPO adapter (trained on the text-only class too) also failed to
+>   merge into.
+> - **Consequences:**
+>   - The probe, the GRPO run and its LoRA started from the **untrained base**.
+>   - Both evaluations served `…-grpo-merged`, i.e. the **untrained base** itself: the 314/377 factual and the 0.642
+>     open-ended below.
+>   - The earlier "GRPO from #44 failed" reading is withdrawn: GRPO from #44 is untested.
+> - **Fix:** the merge stage now renames such keys to the loaded model's modules and refuses to merge when PEFT
+>   reports a missing adapter key (see [Merge-stage bug](#merge-stage-bug-recipe-a-adapters-merged-as-the-untrained-base)).
 
-**Results.** All evaluations ran on 2026-12-05 with `pi@1.6.0` and vLLM 0.34.0. The references are their published
-records: #44 (`mixed-27b`, 2026-12-03, and its factual CLI `sft`), the untrained 4B (`base`, 2026-12-04; factual CLI
-`base-think` on `test[:150]` only) and OPD run 2 (`opd-skill`, 2026-12-04).
+**What the numbers measure.** The "GRPO student" evaluations are a second, same-day measurement of the untrained
+Qwen3.5-4B (thinking on, the `qwen3.5-4b-think` profile's decoding):
+- **Factual CLI, all 377 `test` rows: 314 (83.3%).** This is the base's first full-377 CLI measurement; earlier
+  tables had `test[:150]` only (130/150 there, against 127/150 here: 10 / 13, exact McNemar p = 0.68).
+- **Open-ended, seed + test × 2: 0.642 [0.59, 0.69].** The published base run (`base`, 2026-12-04) scored 0.627. The
+  two runs of the same model agree within noise (+3.0 of 204, 57 / 50, p = 0.70; agent noise 34% and 32%).
+- **Against #44 and OPD run 2,** these gaps are the untrained base against the trained students, not a GRPO effect:
+  - open-ended: −29.5 of 204 against #44 (26 / 73, p < 0.001) and −32 against OPD run 2 (p < 0.001);
+  - factual: 5 / 56 against #44 (p = 5.6e-12).
+- **The `curl` behaviour** (`curl | jq` in 100 of 377 factual episodes, 1 skill read, 1.60 CLI rejections per
+  episode) is the untrained model's habit. The base's earlier `test[:150]` record shows the same profile: 0 skill
+  reads, 1.53 rejections per episode.
 
-| Open-ended (mean per-question pass rate, 95% CI) | Seed (51) | Test (153) | All (204) | Calls mean (med) | Call-limit fails | Judge fails | Reference misses |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Mixed-pool GRPO | 0.696 | 0.624 | 0.642 (131) [0.59, 0.69] | 7.4 (5) | 55 / 408 | 70 | 27 |
-| #44 start | 0.804 | 0.781 | **0.787 (160.5)** [0.74, 0.83] | 5.9 (4) | 20 / 408 | 42 | 9 |
-| OPD run 2 | 0.814 | 0.794 | **0.799 (163)** [0.75, 0.84] | **3.9 (3)** | **5 / 408** | 51 | 18 |
-| Qwen3.5-4B, untrained | 0.608 | 0.634 | 0.627 (128) [0.57, 0.68] | 7.3 (5) | 42 / 408 | 86 | 38 |
+**What GRPO did, from the base.** The GRPO LoRA was trained (24 steps, 768 rollouts, KL β 0.04 to its start), but
+from the base. Its checkpoints, served as adapters on the start checkpoint (which is the base), are the only
+measurement of that training. Factual CLI with evaluation decoding, on the rows every checkpoint finished:
 
-| Factual CLI (377, 1 episode) | Passed | Calls mean (med) | Call-limit fails | `hf_errors` | `read_skill` | Episodes with `curl` |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Mixed-pool GRPO | 314 (83.3%) | 6.31 (4) | 47 | 1.60 | 1 | 100 |
-| #44 start | 365 (96.8%) | 3.26 (3) | 3 | 0.16 | 211 | 4 |
-| OPD run 2 | **367 (97.3%)** | **2.45 (2)** | 1 | 0.17 | 0 | 0 |
+| Factual CLI, 244 rows common to all | Passed | vs untrained base, exact McNemar | `curl` episodes | Skill reads | Calls | Call-limit hits | `hf_errors` |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| Untrained base (#54's `grpo-merged`) | 202 (82.8%) | — | 70 (29%) | 1 | 6.39 | 30 | 1.59 |
+| GRPO step 4 | 209 (85.7%) | 25 / 18, p = 0.36 | 73 (30%) | 0 | 5.80 | 16 | 1.42 |
+| GRPO step 8 | 214 (87.7%) | 30 / 18, p = 0.11 | 61 (25%) | 1 | 5.83 | 13 | 1.55 |
+| GRPO step 16 | 227 (93.0%) | **34 / 9, p = 1.7e-4** | 25 (10%) | 0 | 4.66 | 4 | 1.57 |
+| #44 (base + adapter) | 235 (96.3%) | 36 / 3, p = 3.6e-8 | 4 (2%) | 143 | 3.36 | 3 | 0.17 |
 
-Paired tests. Open-ended: the difference in questions, the 95% CI of the per-question difference, questions won / lost
-and the sign-flip permutation `p`. Factual: rows won / lost and the exact McNemar `p`.
+- **What the evaluations covered:** the checkpoints ran on 2026-12-06 with the setup of `run-mixed-27b-grpo-eval-facts.toml`, as LoRA adapters on the start checkpoint (`run-mixed-27b-grpo-eval-facts-checkpoints.toml`, adapters read from `org/name/checkpoint-N`).
+  - The jobs stopped at their 100-minute timeouts after 244–286 of 377 rows, so the table uses the rows every model finished.
+  - The step-12 job was cancelled to pay for a control that the byte check later made unnecessary. Step 24 (the final LoRA) was never evaluated as a LoRA: its "evaluation" served the broken merge.
+- **What GRPO from the base did:** far from causing the `curl` habit, it reduced it.
+  - Step by step, GRPO from the base raised factual CLI from 82.8% to 93.0% (significant at step 16) and halved the calls. It cut call-limit hits from 30 to 4 and `curl` episodes from 29% to 10%.
+  - It never brought back the skill reads or the low CLI-rejection rate that SFT on teacher traces gives #44.
+  - Diagnosis spend: about $15 of a $20 cap (3 × 100 min, plus the cancelled step-12 and control jobs, on A100).
 
-| GRPO vs … | Open-ended all (204) | Open-ended test (153) | Factual CLI |
-| --- | --- | --- | --- |
-| #44 start | **−29.5 [−0.20, −0.09], 26 / 73, p < 0.001** | **−24.0, 16 / 56, p < 0.001** | **314 vs 365: 5 / 56, p = 5.6e-12** |
-| OPD run 2 | **−32.0 [−0.21, −0.10], 27 / 76, p < 0.001** | **−26.0, 17 / 59, p < 0.001** | **314 vs 367: 4 / 57, p = 4.9e-13** |
-| Untrained base | +3.0 [−0.05, +0.08], 57 / 50, p = 0.70 | −1.5, 40 / 40, p = 0.86 | `test[:150]`: 127 vs 130, 10 / 13, p = 0.68 |
 
-These setups detect differences of about 16–18 open-ended questions. Agent noise (questions whose two episodes
-disagree) was 34% for GRPO, against 25% for #44 and 22% for OPD run 2. With attempt 1 only, the open-ended scores are
-0.637 (GRPO), 0.779 (#44) and 0.814 (OPD run 2).
+**The run as executed** (kept for the record; its premises about the start no longer hold):
+- **Probe:** 480 train rows × 4 at temperature 0.8, of the base. Factual: 84% of episodes passed, 158 rows
+  qualified. Open-ended: 63%, 54 rows qualified. Open-ended rows repeated 3 times, so draws were about 1:1.
+- **Rubrics:** every row played and was scored as its evaluation is (`Task.row_limits`, `mixed.py`), with a
+  `train_only` open-ended efficiency bonus (up to +0.05 × (1 − calls / 20) on a pass) as the only train/eval
+  difference.
+- **Training:** the `simple` GRPO backend, vLLM and trainer on one H200, LoRA r32, lr 1e-5.
+  - 24 steps × 4 prompts × 8 rollouts in 2 h 11 min. Every group carried signal, the importance ratio was 1.000 and
+    KL to the start grew to 3.5e-3 per token.
+  - Mean reward over steps 1–8 / 9–16 / 17–24: 0.74 / 0.80 / 0.82, at 8.9 / 6.8 / 6.7 calls per rollout.
+- **Spend:** about $53 of the $70 cap for the run, and about $15 for the checkpoint diagnosis (cap $20).
 
-**Reading.**
-- **The run failed on every goal.**
-  - Open-ended accuracy fell back to the untrained model's level: 0.642 against 0.627, and 29.5 questions below #44.
-  - Calls went up, not down: 7.4 against 5.9 open-ended, and 6.3 against 3.3 factual.
-  - Factual CLI fell 51 rows to 314/377. That is 3 rows worse than F3, the forgetting this run was meant to prevent.
-    The mixed pool and the KL anchor did not prevent it.
-- **What changed: `curl` scraping replaced the `hf` workflow.**
-  - The student stopped reading the skill (1 of 377 factual episodes, against 211). It ran `curl … | jq` against the
-    Hub API in 100 of 377 factual episodes, against 4, and in 8% of open-ended seed episodes, against 0.
-  - These episodes loop over raw JSON files until they hit the call limit: 46 of the 63 factual failures were call-limit
-    hits, against 3 for #44.
-  - CLI rejections rose tenfold (1.60 per episode). The `used_hub` gate accepts Hub API calls, so the rubrics allow
-    this route; they just rarely pass it.
-- **The reward did not favour `curl`, so the cause is not settled.**
-  - At the training temperature (0.8, no top-k or top-p), #44 already used `curl` in 33% of probe episodes, against 1%
-    at evaluation decoding (0.6, top-k 20, top-p 0.95).
-  - On the same qualified row, its `curl` episodes earned 0.39 less reward than its other episodes. They passed 49%
-    against 78% on factual rows, and 19% against 62% on open-ended rows. So GRPO's advantages pushed `curl` down.
-  - Yet after training, `curl` shows up at evaluation decoding.
-  - Candidate causes, none tested here:
-    - the mismatch between the training sampler and the evaluation decoder: a policy trained on its high-temperature
-      tail can move mass in ways the truncated decoder magnifies;
-    - the training window, which drops the longest (mostly `curl`, mostly negative-advantage) rollouts whole;
-    - too few, too large updates: 24 steps at lr 1e-5 with LoRA r32 on a merged checkpoint.
-  - The cheapest next checks are evaluating the step-4 to step-20 checkpoints (`checkpoint-*` in the adapter repo) on
-    factual CLI, about $3 each, to see when the shift starts. Training at the evaluation decoding would also help.
-- **OPD stays the method to beat** for this student: it gains open-ended accuracy and halves the calls without losing
-  factual accuracy. Its teacher signal keeps the student on the `hf` commands token by token, which an outcome reward
-  over whole episodes did not.
+**Library changes from this run that stand:** `Task.row_limits` / `limits_for` (per-row limits in the probe, eval and
+GRPO), `[grpo]` / `[probe]` flavor overrides, the `simple` backend's text-only LoRA targets, and eval adapters
+from a repo subfolder (`org/name/checkpoint-N`).
 
-Library changes made for this run, each tested:
-- `Task.row_limits` and `Task.limits_for`: each row of a composite task can have its own limits, used by the episode
-  loop (probe, eval) and by GRPO rollouts.
-- `[grpo] flavor` and `[probe] flavor` overrides.
-- The `simple` backend's default LoRA targets are the profile's SFT modules. It loads Qwen3.5 text-only, where the TRL
-  regex `.*language_model.*` matched nothing: the first pilot failed with `NoMatchingPeftModuleError`.
-- Rollouts whose capture saw an upstream model error are dropped, not scored 0 (the fix #53 merged; this branch carried an early port of it). TRL async's
-  adapter-unload race does not reach the synchronous `simple` backend: a step's rollouts all finish before any adapter
-  is unloaded. The pilot and run logs show no failed chat completions and no dropped rollouts.
+### Merge-stage bug: recipe-(a) adapters merged as the untrained base
 
-Spend: about $53 of the $70 cap (upper bounds; job durations include some queueing).
-- GPU, about $33:
-  - #44 merge $1.5;
-  - probe on 2x A100, $12.3;
-  - pilots on H200, $2.0;
-  - GRPO on H200, 2 h 11 min, $10.9;
-  - factual CLI eval on A100, $2.9;
-  - open-ended eval on A100, $3.1.
-- Gemini judge, about $20: probe $5.9, pilots $0.9, GRPO $6.5, open-ended eval $6.9.
+`stages/merge.py` loads Qwen3.5 as `AutoModelForImageTextToText`. Adapters trained on the text-only class (recipe-(a)
+SFT of the thinking students, the `simple` GRPO backend) name `model.layers.*`, which that class does not have. PEFT
+warned, loaded none of the LoRA tensors, and the merge published the base. Every published `*-merged` repo in
+`agent-distillation-hf` and `nielsr` was compared with its base on LoRA-targeted tensors: 45 repos, read-only.
+- **Byte-identical to `Qwen/Qwen3.5-4B` (the adapter was dropped):**
+  - `agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged` (#54's GRPO start);
+  - `agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-merged` (#54's evaluated "student");
+  - `agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-open-ended-grpo-pi-160-sft-merged` (F3's GRPO start);
+  - `agent-distillation-hf/qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-sft-merged` (paper-urls #51
+    thinking arm's GRPO start).
+- **Merged correctly:** the other 39, among them every LFM3 merge (its profile merges with the text-only class it
+  trains with), both Inkling merges, the 9B html-pages merges, every non-thinking Qwen merge, #53's GRPO merges and
+  the nielsr url-agent merges.
+- **Unverifiable (no weights in the repo, nothing to compare):**
+  `agent-distillation-hf/qwen35-4b-think-grpo-base-calls-w40-pilot-paper-urls-v2-opencode-124-grpo-merged` and
+  `nielsr/qwen35-4b-url-agent-merged-v2`.
 
-Artifacts, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08):
-- models (public):
-  [GRPO LoRA adapter](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-lora)
-  (on the [#44 merge](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged)),
-  [merged](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-merged);
-- datasets, public after the credential scan:
-  - [probe](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-eval);
-  - [factual CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-v2-pi-160-eval);
-  - [open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-judged-repeated-pi-160-eval). <!-- pragma: allowlist secret -->
+| Run | What used a broken merge | What the published number measured |
+| --- | --- | --- |
+| #54 mixed-pool GRPO (this section) | probe, GRPO start, both evaluations | evaluations: the **untrained base**; GRPO: trained from the base |
+| F3 open-ended GRPO (`run-think-mixed-grpo.toml`) | probe, GRPO start | its GRPO evaluations (317/377, 34/51): **GRPO from the untrained base**, not from the mixed SFT |
+| paper-urls #51 thinking arm | probe, GRPO start | "SFT + GRPO" 81.8%: **GRPO from the untrained base** (its SFT number, base + adapter, is valid) |
+
+Unaffected: #44 and every evaluation served as base + adapter, OPD runs 1 and 2 (they start from the adapter on the
+class it was trained with), the MCP runs, LFM3 Hub QA Steps 1–2, paper-urls #53, #55 and #56.
+
+The merge now renames such keys to the loaded model's module names (`aligned_adapter`, a header-only rewrite) and
+refuses to merge when PEFT still reports a missing adapter key. On the #44 adapter, the old path reproduces the base
+weights byte for byte, and the fixed path changes them.
 
 ## Running it
 
