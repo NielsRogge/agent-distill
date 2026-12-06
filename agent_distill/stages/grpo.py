@@ -27,6 +27,7 @@ import logging
 import math
 import os
 import random
+import re
 import shlex
 import shutil
 import signal
@@ -59,24 +60,47 @@ QWEN35_LANGUAGE_LORA_REGEX = (
 # --------------------------------------------------------------------------------------------------
 
 
-class UnconstrainedToolChoice:
-    """ASGI middleware: rewrite a forced `tool_choice` to `"auto"` before the capture proxy sees it.
+LONE_SURROGATE_RE = re.compile("[\ud800-\udfff]")
 
-    OpenCode 1.x forces a tool call on every turn when it requests structured output. A forced choice masks logits,
-    so the engine's logprobs would not be the policy's and OpenEnv rightly refuses to train on them. Letting the
-    policy choose keeps sampling unconstrained; a turn that answers in prose instead of submitting fails the
-    harness's structured-output check and earns what the rubrics give a missing answer.
+
+def well_formed(value: Any) -> Any:
+    """`value` (parsed JSON) with every lone UTF-16 surrogate in its strings replaced by U+FFFD.
+
+    Tool output can carry lone surrogates (e.g. half of a math symbol such as U+1D44E cut out of paper text); a JS
+    harness sends them as `\\ud835` JSON escapes. UTF-8 cannot encode them, so the capture proxy's upstream request
+    to vLLM fails (`UnicodeEncodeError`), the harness retries the same prompt until it gives up, and the episode ends
+    early with no answer. A surrogate pair split into two code points is joined back first; only the halves without
+    a partner are replaced, so the rest of the text survives.
+    """
+    if isinstance(value, str):
+        if not LONE_SURROGATE_RE.search(value):
+            return value
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, list):
+        return [well_formed(item) for item in value]
+    if isinstance(value, dict):
+        return {well_formed(key): well_formed(item) for key, item in value.items()}
+    return value
+
+
+class CaptureRequestFixes:
+    """ASGI middleware: fix a harness's JSON request before the capture proxy sees it.
+
+    - Text the engine cannot take: lone UTF-16 surrogates are replaced (`well_formed`), on every model route.
+    - A forced `tool_choice` is rewritten to `"auto"` (chat completions). OpenCode 1.x forces a tool call on every
+      turn when it requests structured output. A forced choice masks logits, so the engine's logprobs would not be
+      the policy's and OpenEnv rightly refuses to train on them. Letting the policy choose keeps sampling
+      unconstrained; a turn that answers in prose instead of submitting fails the harness's structured-output check
+      and earns what the rubrics give a missing answer.
+
+    The capture records the prompt the engine tokenized, so the trained-on tokens match the fixed request.
     """
 
     def __init__(self, app: Any) -> None:
         self.app = app
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
-        if (
-            scope.get("type") != "http"
-            or scope.get("method") != "POST"
-            or not scope.get("path", "").endswith("/chat/completions")
-        ):
+        if scope.get("type") != "http" or scope.get("method") != "POST":
             await self.app(scope, receive, send)
             return
         chunks = []
@@ -88,9 +112,15 @@ class UnconstrainedToolChoice:
         body = b"".join(chunks)
         with suppress(ValueError, TypeError):
             payload = json.loads(body)
-            if isinstance(payload, dict) and payload.get("tool_choice") not in (None, "auto", "none"):
-                payload["tool_choice"] = "auto"
-                body = json.dumps(payload).encode()
+            fixed = well_formed(payload)
+            if (
+                isinstance(fixed, dict)
+                and scope.get("path", "").endswith("/chat/completions")
+                and fixed.get("tool_choice") not in (None, "auto", "none")
+            ):
+                fixed["tool_choice"] = "auto"
+            if fixed != payload:  # `well_formed` copies containers, so the original is untouched
+                body = json.dumps(fixed).encode()
         headers = [(k, v) for k, v in scope.get("headers", []) if k.lower() != b"content-length"]
         headers.append((b"content-length", str(len(body)).encode()))
         sent = False
@@ -358,7 +388,7 @@ class HarnessCaptureFactory:
                     max_output_tokens=self.max_output_tokens,
                     max_model_calls=self.max_model_calls,
                 )
-                capture.app.add_middleware(UnconstrainedToolChoice)
+                capture.app.add_middleware(CaptureRequestFixes)
                 capture.start()
                 self._capture, self._capture_url = capture, f"http://127.0.0.1:{port}"
                 logger.warning("capture proxy listening on %s -> %s", self._capture_url, self.llm_url)

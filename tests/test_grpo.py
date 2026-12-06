@@ -1,4 +1,4 @@
-"""GRPO plumbing that runs without GPUs or OpenEnv: rollout folding, advantages, the tool-choice middleware, the
+"""GRPO plumbing that runs without GPUs or OpenEnv: rollout folding, advantages, the capture-request middleware, the
 picklable session factory and the reward of a finished rollout (the rubric set's train mode)."""
 
 from __future__ import annotations
@@ -57,9 +57,117 @@ def test_unconstrained_tool_choice_rewrites_forced_choices():
         return next(messages)
 
     scope = {"type": "http", "method": "POST", "path": "/v1/chat/completions", "headers": [(b"content-length", b"1")]}
-    asyncio.run(grpo.UnconstrainedToolChoice(app)(scope, receive, None))
+    asyncio.run(grpo.CaptureRequestFixes(app)(scope, receive, None))
     assert seen["body"]["tool_choice"] == "auto"
     assert int(seen["length"]) == len(json.dumps(seen["body"]).encode())
+
+
+def run_middleware(payload, path="/v1/chat/completions"):
+    """The body (raw bytes) and content-length the capture proxy receives after `CaptureRequestFixes`."""
+    seen = {}
+
+    async def app(scope, receive, send):
+        seen["body"] = (await receive())["body"]
+        seen["length"] = int(dict(scope["headers"])[b"content-length"])
+
+    body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    messages = iter([{"type": "http.request", "body": body, "more_body": False}])
+
+    async def receive():
+        return next(messages)
+
+    scope = {"type": "http", "method": "POST", "path": path, "headers": [(b"content-length", b"1")]}
+    asyncio.run(grpo.CaptureRequestFixes(app)(scope, receive, None))
+    assert seen["length"] == len(seen["body"])
+    return seen["body"]
+
+
+def test_well_formed_replaces_only_lone_surrogates():
+    bad = "\N{REPLACEMENT CHARACTER}"
+    assert grpo.well_formed("a\ud835b") == f"a{bad}b"
+    assert grpo.well_formed("x\ud835") == f"x{bad}" and grpo.well_formed("\udc4ey") == f"{bad}y"
+    split_pair = chr(0xD835) + chr(0xDC4E)  # a pair split into two code points is joined back
+    assert grpo.well_formed(split_pair) == "\U0001d44e"
+    clean = "\U0001d44e caf\N{LATIN SMALL LETTER E WITH ACUTE} \N{LINE SEPARATOR}"
+    assert grpo.well_formed(clean) is clean  # untouched
+    nested = {"k\udfff": ["\ud800", 1, None, {"v": "ok"}]}
+    assert grpo.well_formed(nested) == {f"k{bad}": [bad, 1, None, {"v": "ok"}]}
+    json.dumps(grpo.well_formed(nested), ensure_ascii=False).encode("utf-8")  # what httpx sends: no error
+
+
+def test_capture_request_fixes_lone_surrogates_in_tool_output():
+    # PR #55: a fetched page held half of a math symbol; OpenCode (JS) sends it as a `\ud835` escape, and the
+    # capture proxy's upstream request then raised UnicodeEncodeError on every retry, ending the episode.
+    page = "Let \ud835 be the dimension of \U0001d44e (see https://github.com/org/repo)."
+    payload = {"model": "policy", "messages": [
+        {"role": "user", "content": "find the code"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function",
+                                                               "function": {"name": "webfetch", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": page},
+    ]}  # fmt: skip
+    with pytest.raises(UnicodeEncodeError):
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    body = run_middleware(payload)
+    fixed = json.loads(body)
+    assert fixed["messages"][2]["content"] == page.replace("\ud835", "\N{REPLACEMENT CHARACTER}")
+    assert fixed["messages"][:2] == payload["messages"][:2]
+    json.dumps(fixed, ensure_ascii=False).encode("utf-8")
+    # Anthropic-style routes too; well-formed bodies pass through byte for byte.
+    anthropic = {"messages": [{"role": "user", "content": [{"type": "tool_result", "content": "\udc00!"}]}]}
+    assert (
+        json.loads(run_middleware(anthropic, "/v1/messages"))["messages"][0]["content"][0]["content"]
+        == "\N{REPLACEMENT CHARACTER}!"
+    )
+    clean = json.dumps(
+        {"messages": [{"role": "user", "content": "caf\N{LATIN SMALL LETTER E WITH ACUTE}"}]}, ensure_ascii=False
+    ).encode()
+    assert run_middleware(clean) == clean
+    assert run_middleware(b"not json") == b"not json"
+
+
+def test_capture_proxy_forwards_a_lone_surrogate_prompt():
+    """End to end through OpenEnv's real capture server (with the middleware) and a fake engine."""
+    pytest.importorskip("openenv.core.harness.capture.server")
+    httpx = pytest.importorskip("httpx")
+    from openenv.core.harness.capture.runner import CaptureServer
+
+    from agent_distill.harnesses.opencode import free_port
+
+    received = []
+
+    def engine(request):
+        body = json.loads(request.content)
+        received.append(body)
+        return httpx.Response(200, json={
+            "id": "x", "object": "chat.completion", "created": 0, "model": body["model"],
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "done"},
+                         "logprobs": {"content": [{"token": "done", "logprob": -0.1}]}}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4},
+        })  # fmt: skip
+
+    port = free_port()
+    capture = CaptureServer(llm_url="http://engine.invalid/v1", model="m", port=port)
+    capture.app.add_middleware(grpo.CaptureRequestFixes)
+    real_client = httpx.AsyncClient
+
+    def fake_client(*args, **kwargs):
+        return real_client(*args, **{**kwargs, "transport": httpx.MockTransport(engine)})
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(httpx, "AsyncClient", fake_client)
+        capture.start()
+        try:
+            url = f"http://127.0.0.1:{port}"
+            session = httpx.post(f"{url}/sessions", json={"llm_url": "http://engine.invalid/v1", "model": "m"},
+                                 timeout=30).json()  # fmt: skip
+            prompt = '{"model": "policy", "messages": [{"role": "user", "content": "page: \\ud835 end"}]}'
+            response = httpx.post(f"{url}/v1/chat/completions", content=prompt.encode(), timeout=30,
+                                  headers={"Authorization": f"Bearer {session['session_id']}",
+                                           "Content-Type": "application/json"})  # fmt: skip
+        finally:
+            capture.stop()
+    assert response.status_code == 200, response.text
+    assert received and received[-1]["messages"][0]["content"] == "page: \N{REPLACEMENT CHARACTER} end"
 
 
 def factory(**overrides):
