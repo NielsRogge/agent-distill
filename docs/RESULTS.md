@@ -32,6 +32,7 @@ on the same questions. All runs use `pi@1.6.0` and vLLM 0.34.0. The new numbers 
 | **Qwen3.5-4B mixed grounded, 397B open-ended traces, seed 0** | 366 (97.1%) ¹ | — | **0.755 [0.708, 0.799]** ¹ | $10.7 SFT (H200) + $12.5 traces and rewrite | 1× A100 |
 | **… same recipe, training seed 1** | **367 (97.3%)** | — | **0.762 [0.713, 0.806]** | $10.5 SFT (H200), same traces | 1× A100 |
 | Qwen3.5-4B mixed-pool GRPO from #44 ⁵ | 314 (83.3%) | — | 0.642 [0.591, 0.694] | $10.9 GRPO (H200) + $6.5 judge, on a $18 probe | 1× A100 |
+| Qwen3.5-4B mixed-pool GRPO from #44 (fixed merge) ⁶ | 364 (96.6%) | — | 0.787 [0.740, 0.828] | $10.6 GRPO (H200) + $7 judge, on a $9 probe | 1× A100 |
 | LFM3-1.7B base, thinking | 330 (87.5%) ¹ | — | 0.382 [0.328, 0.439] | — | 1× L4 |
 | LFM3-1.7B recipe (a) | 366 (97.1%) ¹ | 358 (95.0%) ⁴ | 0.159 [0.118, 0.201] | $5.5 SFT (L4), on the shared GLM-5.3 traces | 1× L4 |
 | Inkling-2-Mini (8k context), base | 363 (96.3%) ¹ | 365 (96.8%) | not re-scored ² | — | 1× RTX PRO 6000 |
@@ -48,6 +49,9 @@ that size only differences of about 10 questions can be detected.
 open-ended questions (26 / 73, p < 0.001) and 51 factual CLI rows (5 / 56, p = 5.6e-12). It is level with the untrained
 4B on open-ended (+3, p = 0.70). The student swapped the `hf` CLI for `curl` scraping; see the
 [example README](../examples/hf-hub-qa/README.md#mixed-pool-grpo-from-44-run-mixed-27b-grpotoml-a-negative-result).
+⁶ 2026-12-06, `run-mixed-27b-grpo-v2.toml`: GRPO from the real #44 on a 1:1 factual / open-ended probe pool, with
+KL to #44. It is level with #44 on both setups: open-ended 0 of 204 (32 / 36, p = 1.0), factual 8 / 9 (p = 1.0). It
+makes fewer factual calls (2.72 against 3.26, no call-limit failures).
 ⁴ The MCP-trained LFM3 adapter (`lfm3-17b-think-sft-hf-hub-qa-mcp-v2-glm-53-pi-160-lora`). On CLI it is the CLI-trained
 adapter.
 

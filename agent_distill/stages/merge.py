@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import tempfile
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +114,88 @@ def _module(name: str) -> str:
 def adapter_modules(snapshot: Path) -> set[str]:
     """The module paths an adapter's LoRA tensors target (`_module` form)."""
     return {_module(name) for path in adapter_files(snapshot) for name in _header(path)[0] if ".lora_" in name}
+
+
+LORA_SUFFIXES = (".lora_A.weight", ".lora_B.weight", ".lora_embedding_A", ".lora_embedding_B", ".lora_magnitude_vector")
+ADAPTER_PREFIX = "base_model.model."
+# Qwen3.5's text model sits under `model.language_model.` in the multimodal class the merge loads, and under `model.`
+# in the text-only class SFT, GRPO and OPD train with.
+TEXT_PREFIX, MULTIMODAL_PREFIX = "model.", "model.language_model."
+
+
+def _split_adapter_key(key: str) -> tuple[str, str] | None:
+    """`base_model.model.<module>.lora_A.weight` -> (`<module>`, `.lora_A.weight`); None for non-LoRA tensors."""
+    if not key.startswith(ADAPTER_PREFIX):
+        return None
+    for suffix in LORA_SUFFIXES:
+        if key.endswith(suffix):
+            return key[len(ADAPTER_PREFIX) : -len(suffix)], suffix
+    return None
+
+
+def adapter_key_renames(keys: list[str], modules: set[str]) -> dict[str, str]:
+    """The adapter tensor renames that make every LoRA key name a module of the loaded model (`modules`, from
+    `named_modules()`): a text-only key (`model.layers.N...`) on the multimodal class becomes
+    `model.language_model.layers.N...`, and the reverse. Raises when a key matches no module either way, so a merge
+    can never silently drop LoRA weights (PEFT only warns about missing keys and merges the bare base)."""
+    renames: dict[str, str] = {}
+    unmatched: list[str] = []
+    for key in keys:
+        split = _split_adapter_key(key)
+        if split is None:
+            continue
+        module, suffix = split
+        if module in modules:
+            continue
+        candidates = []
+        if module.startswith(TEXT_PREFIX) and not module.startswith(MULTIMODAL_PREFIX):
+            candidates.append(MULTIMODAL_PREFIX + module[len(TEXT_PREFIX) :])
+        if module.startswith(MULTIMODAL_PREFIX):
+            candidates.append(TEXT_PREFIX + module[len(MULTIMODAL_PREFIX) :])
+        match = next((c for c in candidates if c in modules), None)
+        if match is None:
+            unmatched.append(key)
+        else:
+            renames[key] = ADAPTER_PREFIX + match + suffix
+    if unmatched:
+        raise ValueError(f"{len(unmatched)} adapter tensors match no module of the base model, e.g. {unmatched[:3]}")
+    return renames
+
+
+def rename_safetensors(source: Path, destination: Path, renames: dict[str, str]) -> None:
+    """Copy a safetensors file with some tensors renamed: only the header changes, the data bytes are copied as is."""
+    with source.open("rb") as handle:
+        size = int.from_bytes(handle.read(8), "little")
+        header = json.loads(handle.read(size))
+        data = handle.read()
+    header = {renames.get(name, name): value for name, value in header.items()}
+    blob = json.dumps(header, separators=(",", ":")).encode()
+    blob += b" " * (-len(blob) % 8)
+    destination.write_bytes(len(blob).to_bytes(8, "little") + blob + data)
+
+
+def aligned_adapter(snapshot: Path, modules: set[str], workdir: Path) -> Path:
+    """`snapshot` itself when its LoRA keys name modules of the loaded model; otherwise a copy in `workdir` with the
+    keys renamed to them (`adapter_key_renames`), tensor data unchanged."""
+    files = adapter_files(snapshot)
+    keys = [name for path in files for name in _header(path)[0]]
+    renames = adapter_key_renames(keys, modules)
+    if not renames:
+        return snapshot
+    print(f"adapter keys: renamed {len(renames)} of {len(keys)} to the loaded model's module names "
+          f"(e.g. {next(iter(renames))} -> {next(iter(renames.values()))})", flush=True)  # fmt: skip
+    workdir.mkdir(parents=True, exist_ok=True)
+    for item in snapshot.iterdir():
+        if item.is_file() and item not in files and item.suffix != ".safetensors":
+            (workdir / item.name).write_bytes(item.read_bytes())
+    for path in files:
+        rename_safetensors(path, workdir / path.name, renames)
+    index = snapshot / "adapter_model.safetensors.index.json"
+    if index.exists():
+        data = json.loads(index.read_text())
+        data["weight_map"] = {renames.get(k, k): v for k, v in data["weight_map"].items()}
+        (workdir / index.name).write_text(json.dumps(data))
+    return workdir
 
 
 def restore_base_tensors(base: Path, output: Path, targeted: set[str] = frozenset()) -> list[str]:
@@ -261,7 +344,17 @@ def peft_merge(args: argparse.Namespace, snapshot: Path, student: Any) -> Path:
         low_cpu_mem_usage=True,
         trust_remote_code=student.trust_remote_code,
     )
-    model = PeftModel.from_pretrained(model, str(snapshot)).merge_and_unload(safe_merge=True, progressbar=True)
+    # Align the adapter's keys with this class's module names (text-only adapters on the multimodal class), and refuse
+    # any LoRA tensor PEFT still cannot place: it only warns, and merging then publishes the untrained base.
+    modules = {name for name, _ in model.named_modules()}
+    adapter = aligned_adapter(snapshot, modules, output.parent / f"{output.name}-adapter")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        peft_model = PeftModel.from_pretrained(model, str(adapter))
+    missing = [str(w.message) for w in caught if "missing adapter keys" in str(w.message).lower()]
+    if missing:
+        raise RuntimeError(f"PEFT did not load every adapter tensor; refusing to merge: {missing[0][:500]}")
+    model = peft_model.merge_and_unload(safe_merge=True, progressbar=True)
     model.save_pretrained(output, safe_serialization=True, max_shard_size=args.max_shard_size)
     # Base tensors the model class never loaded (Qwen3.5's MTP head), copied unchanged so vLLM can still use them.
     base = base_snapshot(args.base_model, revision=revision)

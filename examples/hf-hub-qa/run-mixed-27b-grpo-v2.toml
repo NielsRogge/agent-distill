@@ -1,0 +1,67 @@
+# Re-run of `run-mixed-27b-grpo.toml` from the real #44 student. The first run's merge dropped the #44 adapter (the merge
+# stage loaded the multimodal class, the adapter names text-only modules), so its probe, GRPO and evaluations ran on the
+# untrained base. This run uses the fixed merge stage (keys aligned, missing keys refused) and checks that its
+# `sft-merged` differs from `Qwen/Qwen3.5-4B` before probing. Everything else is the first run's: the mixed pool from
+# the probe, per-row limits, the task rubrics plus the train_only open-ended efficiency bonus, and the simple backend
+# with KL beta 0.04 to the start on one H200.
+#
+#   distill run examples/hf-hub-qa/run-mixed-27b-grpo-v2.toml --dry-run
+task = "mixed.py"
+teacher = "glm-5.3"  # the factual SFT traces' teacher (no teacher calls in this run)
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-mixed-27b-grpo-v2-hf-hub-qa-pi-160"
+stages = ["merge", "probe", "grpo"]
+
+[repos]
+lora = "agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-lora"  # #44, the start
+traces = "agent-distillation-hf/qwen35-27b-hf-hub-qa-open-ended-grounded-pi-160-traces"  # its pi@1.6.0 traces
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[probe]
+split = "train"
+sample = 320  # of 1,162 factual + 240 open-ended train rows: ~265 factual and ~55 open-ended
+k = 4
+shards = 2
+timeout = "120m"  # ~640 episodes per shard took ~1.4 h at yesterday's rate; worst case $10
+flavor = "a100-large"
+
+[grpo]
+flavor = "h200"  # vLLM (30% of the GPU) and the simple trainer on one H200
+timeout = "4h"  # pilot: ~300 s per step + ~4 min startup, so 24 steps take ~2.1 h
+use_probe = true
+args = [
+  "--trainer", "simple",
+  "--vllm-device", "0",
+  "--train-device", "0",
+  "--gpu-memory-utilization", "0.3",
+  "--max-steps", "24",
+  "--prompts-per-step", "4",
+  "--num-generations", "8",
+  "--max-concurrent-rollouts", "32",
+  "--max-completion-length", "8192",
+  "--learning-rate", "1e-5",
+  "--beta", "0.04",
+  "--save-steps", "4",
+  "--tier-field", "task_tier",
+  "--tier-weights", "0:5,1:4",  # probe: 24 factual, 30 open-ended qualified rows -> 120 : 120 draws
+  "--allow-small-pool",
+]
+
+[eval]
+# GRPO's stage limits: each row overrides them with its own (`mixed.py` row_limits); 600 s is the longest, which
+# also bounds the rollout workers.
+timeout = 600
+max_tool_calls = 20
+
+[budget]
+# Per-stage caps (the pipeline checks each stage's jobs against them; never --over-budget without asking):
+# probe $10 GPU worst case (2 x 120 min A100) / ~$5 judge; GRPO $12 GPU expected (4 h timeout is the worst case) / $7 judge.
+traces_usd = 0
+judge_usd = 7
+gpu_usd = 25

@@ -1,0 +1,37 @@
+# Open-ended evaluation of `run-mixed-27b-grpo-v2.toml`'s student (mixed-pool GRPO from #44) on the reliable setup of
+# `run-repeated-judged.toml` (#43): the 51 `seed` plus the 153 held-out `test` questions, 2 episodes per question,
+# 600 s, 20 tool calls, the Gemini judge, `pi@1.6.0`, vLLM 0.34.0, one A100. The references are their published
+# records: #44 (`mixed-27b`, 2026-12-03), the untrained 4B (`base`, 2026-12-04) and OPD run 2 (`opd-skill`,
+# 2026-12-04); compare with `analyze_repeated.py --labels grpo-mixed mixed-27b@... base@... opd-skill@...`.
+#
+#   distill run examples/hf-hub-qa/run-repeated-judged-mixed-27b-grpo.toml --dry-run
+task = "judged.py"
+teacher = "glm-5.3"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-mixed-27b-grpo-v2-hf-hub-qa-judged-repeated-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["seed", "test"]
+limit = 153  # every row of both splits (seed has 51)
+attempts = 2
+concurrency = 8
+timeout = 600
+max_tool_calls = 20
+flavor = "a100-large"
+job_timeout = "150m"
+
+[eval.models]
+grpo-mixed-v2 = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-v2-hf-hub-qa-pi-160-grpo-merged"
+
+[budget]
+traces_usd = 0
+judge_usd = 10  # a cap split over the 2 jobs; expected ~$7 (408 judged episodes at ~$0.017)
+gpu_usd = 13    # worst-case check: 2 jobs x 150 min on one A100 ($2.50/h); expected ~$5
