@@ -1,3 +1,5 @@
+# NOTE (2026-12-06): the `*-sft-merged` / `*-grpo-merged` repos of this run named below were byte-identical to Qwen/Qwen3.5-4B
+# (the merge stage dropped the adapter) and were deleted from the Hub; kept here as the record of what ran.
 # GLM-5.3 -> Qwen3.5-4B, thinking on, on dataset v2 (task_v2.py) in OpenCode 1.2.4: the `qwen3.5-4b-think` profile's
 # cross-format recipe (a) (CoT-proxy paper, variant without CoT-proxies: an empty, unsupervised think block before every
 # SFT target, the teacher's prose around tool calls stripped, KL replay on Qwen3.5-4B's own out-of-domain generations

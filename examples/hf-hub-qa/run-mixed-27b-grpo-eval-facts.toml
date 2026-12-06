@@ -1,3 +1,5 @@
+# NOTE (2026-12-06): the `*-sft-merged` / `*-grpo-merged` repos of this run named below were byte-identical to Qwen/Qwen3.5-4B
+# (the merge stage dropped the adapter) and were deleted from the Hub; kept here as the record of what ran.
 # Factual CLI evaluation of `run-mixed-27b-grpo.toml`'s student (mixed-pool GRPO from #44): all 377 `test` rows of
 # `agent-distillation-hf/hf-hub-facts-v2`, 1 episode, 300 s, 15 calls, `pi@1.6.0`, vLLM 0.34.0. The references are
 # their published records (#44: `sft` in `qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-eval`; OPD run 2:
