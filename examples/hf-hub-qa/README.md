@@ -1121,7 +1121,9 @@ warned, loaded none of the LoRA tensors, and the merge published the base. Every
 - **Merged correctly:** the other 39, among them every LFM3 merge (its profile merges with the text-only class it
   trains with), both Inkling merges, the 9B html-pages merges, every non-thinking Qwen merge, #53's GRPO merges and
   the nielsr url-agent merges.
-- **Not checked:** 2 repos holding no weights.
+- **Unverifiable (no weights in the repo, nothing to compare):**
+  `agent-distillation-hf/qwen35-4b-think-grpo-base-calls-w40-pilot-paper-urls-v2-opencode-124-grpo-merged` and
+  `nielsr/qwen35-4b-url-agent-merged-v2`.
 
 | Run | What used a broken merge | What the published number measured |
 | --- | --- | --- |
