@@ -366,6 +366,9 @@ class Harness(Protocol):
 - **GRPO capture.** As in url-extraction:
   - Each rollout runs one local harness process in its own workspace.
   - That process talks to the OpenEnv `CaptureServer`, using the capture session id as its API key.
+  - An ASGI middleware in front of it (`stages.grpo.CaptureRequestFixes`) fixes each request first: it replaces
+    lone UTF-16 surrogates in tool output (which UTF-8, and so the proxy's upstream request, cannot encode)
+    with U+FFFD, and rewrites a forced `tool_choice` to `"auto"`. OPD's rollouts share it.
   - vLLM runs with `--return-tokens-as-token-ids --logprobs-mode processed_logprobs`, and LoRA versions are
     hot-loaded by name.
   - There is no Harbor or E2B: the HF Jobs container is the sandbox.
