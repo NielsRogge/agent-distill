@@ -31,7 +31,7 @@ on the same questions. All runs use `pi@1.6.0` and vLLM 0.34.0. The new numbers 
 | Qwen3.5-4B F2 (mixed grounded, GLM-5.3 open-ended traces) | 366 (97.1%) ¹ | — | 0.632 [0.574, 0.689] ¹ | ~$10.5 SFT + $14.2 open-ended traces | 1× A100 |
 | **Qwen3.5-4B mixed grounded, 397B open-ended traces, seed 0** | 366 (97.1%) ¹ | — | **0.755 [0.708, 0.799]** ¹ | $10.7 SFT (H200) + $12.5 traces and rewrite | 1× A100 |
 | **… same recipe, training seed 1** | **367 (97.3%)** | — | **0.762 [0.713, 0.806]** | $10.5 SFT (H200), same traces | 1× A100 |
-| Qwen3.5-4B mixed-pool GRPO from #44 ⁵ | 314 (83.3%) | — | 0.642 [0.591, 0.694] | $10.9 GRPO (H200) + $6.5 judge, on a $18 probe | 1× A100 |
+| Qwen3.5-4B base, thinking (re-run; served as #54's `grpo-merged`) ⁵ | 314 (83.3%) | — | 0.642 [0.591, 0.694] | — | 1× A100 |
 | LFM3-1.7B base, thinking | 330 (87.5%) ¹ | — | 0.382 [0.328, 0.439] | — | 1× L4 |
 | LFM3-1.7B recipe (a) | 366 (97.1%) ¹ | 358 (95.0%) ⁴ | 0.159 [0.118, 0.201] | $5.5 SFT (L4), on the shared GLM-5.3 traces | 1× L4 |
 | Inkling-2-Mini (8k context), base | 363 (96.3%) ¹ | 365 (96.8%) | not re-scored ² | — | 1× RTX PRO 6000 |
@@ -44,10 +44,10 @@ and the seed-0 397B-trace student were scored open-ended in #43 on 2026-12-02. A
 and LFM3's grounded mixed SFT (Step 1). Their earlier numbers on the 51 seed questions alone are in the READMEs. At
 that size only differences of about 10 questions can be detected.
 ³ Only `test[:150]` has CLI records for the Qwen base and recipe (a). Paired CLI tests for them use those 150 rows.
-⁵ 2026-12-05, `run-mixed-27b-grpo.toml`: a negative result. Against #44 (the 27B-trace student) it loses 29.5 of 204
-open-ended questions (26 / 73, p < 0.001) and 51 factual CLI rows (5 / 56, p = 5.6e-12). It is level with the untrained
-4B on open-ended (+3, p = 0.70). The student swapped the `hf` CLI for `curl` scraping; see the
-[example README](../examples/hf-hub-qa/README.md#mixed-pool-grpo-from-44-run-mixed-27b-grpotoml-a-negative-result).
+⁵ 2026-12-05. Published in #54 as "mixed-pool GRPO from #44", but the merge stage had dropped both adapters, so the
+evaluated checkpoint is byte-identical to the untrained Qwen3.5-4B. The row is the base's first full-377 factual CLI
+run (127/150 on `test[:150]`, against the earlier 130/150, p = 0.68) and a second open-ended base run (vs `base` 0.627:
++3 of 204, p = 0.70). See [the merge-stage bug](../examples/hf-hub-qa/README.md#merge-stage-bug-recipe-a-adapters-merged-as-the-untrained-base).
 ⁴ The MCP-trained LFM3 adapter (`lfm3-17b-think-sft-hf-hub-qa-mcp-v2-glm-53-pi-160-lora`). On CLI it is the CLI-trained
 adapter.
 

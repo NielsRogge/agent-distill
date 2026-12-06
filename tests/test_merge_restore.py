@@ -167,3 +167,66 @@ def test_restore_extra_files_copies_custom_code_and_metadata(tmp_path: Path) -> 
     assert (merged_dir / "modeling_lfm3.py").read_text() == "# model\n"
     assert (merged_dir / "generation_config.json").read_text() == '{"temperature": 0.2}'
     assert not (merged_dir / "README.md").exists()
+
+
+# --- adapter keys vs the merge's model class (the #54 / F3 merges published the untrained base) ---------------------
+
+MULTIMODAL_MODULES = {
+    "model.language_model.layers.0.mlp.down_proj",
+    "model.language_model.layers.0.linear_attn.in_proj_a",
+    "model.visual.blocks.0.attn.qkv",
+}
+
+
+def test_text_only_adapter_keys_are_renamed_to_the_multimodal_modules() -> None:
+    # SFT/GRPO train Qwen3.5 text-only (`model.layers.N`); the merge loads the multimodal class
+    # (`model.language_model.layers.N`), where PEFT finds none of these keys and merges the bare base.
+    from agent_distill.stages.merge import adapter_key_renames
+
+    keys = [
+        "base_model.model.model.layers.0.mlp.down_proj.lora_A.weight",
+        "base_model.model.model.layers.0.mlp.down_proj.lora_B.weight",
+        "base_model.model.model.layers.0.linear_attn.in_proj_a.lora_A.weight",
+    ]
+    renames = adapter_key_renames(keys, MULTIMODAL_MODULES)
+    assert renames == {
+        k: k.replace("base_model.model.model.layers.", "base_model.model.model.language_model.layers.") for k in keys
+    }
+    # Already matching keys need nothing; a multimodal adapter on the text-only class maps back.
+    assert adapter_key_renames(list(renames.values()), MULTIMODAL_MODULES) == {}
+    text_modules = {"model.layers.0.mlp.down_proj"}
+    multimodal_key = "base_model.model.model.language_model.layers.0.mlp.down_proj.lora_B.weight"
+    assert adapter_key_renames([multimodal_key], text_modules) == {
+        multimodal_key: "base_model.model.model.layers.0.mlp.down_proj.lora_B.weight"
+    }
+
+
+def test_an_adapter_key_matching_no_module_refuses_the_merge() -> None:
+    import pytest
+
+    from agent_distill.stages.merge import adapter_key_renames
+
+    with pytest.raises(ValueError, match="match no module"):
+        adapter_key_renames(["base_model.model.model.layers.7.mlp.up_proj.lora_A.weight"], MULTIMODAL_MODULES)
+
+
+def test_aligned_adapter_rewrites_only_the_header(tmp_path: Path) -> None:
+    from agent_distill.stages.merge import aligned_adapter
+
+    snapshot = tmp_path / "adapter"
+    snapshot.mkdir()
+    a = tensor("F32", [2, 4], 1)
+    b = tensor("F32", [4, 2], 2)
+    write_safetensors(snapshot / "adapter_model.safetensors", {
+        "base_model.model.model.layers.0.mlp.down_proj.lora_A.weight": a,
+        "base_model.model.model.layers.0.mlp.down_proj.lora_B.weight": b,
+    })  # fmt: skip
+    (snapshot / "adapter_config.json").write_text('{"r": 2}')
+    aligned = aligned_adapter(snapshot, MULTIMODAL_MODULES, tmp_path / "aligned")
+    assert aligned == tmp_path / "aligned" and (aligned / "adapter_config.json").read_text() == '{"r": 2}'
+    new = "base_model.model.model.language_model.layers.0.mlp.down_proj"
+    assert read(aligned / "adapter_model.safetensors", f"{new}.lora_A.weight") == a
+    assert read(aligned / "adapter_model.safetensors", f"{new}.lora_B.weight") == b
+    # an adapter that already matches is used as is (no copy)
+    assert aligned_adapter(aligned, MULTIMODAL_MODULES, tmp_path / "again") == aligned
+    assert not (tmp_path / "again").exists()
