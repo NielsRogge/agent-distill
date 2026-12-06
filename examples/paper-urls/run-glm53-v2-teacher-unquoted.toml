@@ -1,0 +1,26 @@
+# GLM-5.3's v2 trace set with its quoted-URL submissions repaired (repair_quoted_urls.py): the 2,929 episodes of
+# run-glm53-v2-teacher.toml, of which 627 were rejected only because their URL fields were wrapped in a literal pair of
+# quotes ('"https://..."'). The quotes are stripped from those submissions and every episode is rescored with the
+# unchanged strict rubric set (20-call trace limit): 448 more episodes pass, 1,719 accepted traces in all (from 1,271).
+# No teacher episodes are run; this config names the dataset and publishes it after the credential scan.
+#
+#   uv run --extra hub python examples/paper-urls/repair_quoted_urls.py \
+#       --source agent-distillation-hf/paper-urls-v2-glm-53-opencode-124-traces --output-dir /tmp/unquoted \
+#       --output-repo agent-distillation-hf/paper-urls-v2-glm-53-unquoted-opencode-124-traces \
+#       --collection agent-distillation-hf/url-extraction-6b0a9eccda28faaa08678ddb
+#   distill run examples/paper-urls/run-glm53-v2-teacher-unquoted.toml --stages publish
+task = "task_v2.py"
+teacher = "glm-5.3"
+student = "qwen3.5-4b"  # required by the config; this run trains and serves no student
+harness = "opencode@1.2.4"
+name = "paper-urls-v2-glm-53-unquoted-opencode-124"
+stages = ["publish"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"
+collection = "agent-distillation-hf/url-extraction-6b0a9eccda28faaa08678ddb"  # URL extraction (use case): shared traces
+
+[budget]
+traces_usd = 0  # no teacher episodes
+gpu_usd = 0

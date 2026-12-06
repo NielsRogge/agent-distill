@@ -267,3 +267,39 @@ RUBRICS = RubricSet(
     reward=REWARD,
     passed=lambda scores: scores.get("all_fields_correct") == 1.0 and scores.get("protocol") == 1.0,
 )
+
+
+# --------------------------------------------------------------------------------------------------
+# Train-only call economy (task_v2_calls*.py): GRPO from the untrained thinking student
+# --------------------------------------------------------------------------------------------------
+
+
+@programmatic(train_only=True, weight=0.0)
+def call_economy(tool_events):
+    """`1 - tool_calls / 15` (RL only): how much of the tool-call budget the episode left unused."""
+    return max(0.0, min(1.0, 1.0 - len(tool_events) / TOOL_BUDGET))
+
+
+def call_economy_rubrics(weight: float) -> RubricSet:
+    """RUBRICS plus `call_economy`, which scales the train reward by `1 - weight * tool_calls / 15`.
+
+    Only rewarded episodes shrink (a wrong answer earns 0 however short it is), and with `weight < 0.5` a fully
+    correct episode at the call limit still outscores a half-correct one with no calls. `call_economy` is `train_only`
+    with neutral 1, so evaluation, the probe and trace acceptance score exactly as RUBRICS (reward, passed, every
+    eval-mode score); only the GRPO reward differs.
+    """
+    if not 0.0 <= weight < 0.5:
+        raise ValueError(f"call-economy weight {weight} must be in [0, 0.5)")
+
+    def reward(scores):
+        value = REWARD(scores)
+        economy = scores.get("call_economy")
+        if value is None or economy is None:
+            return value
+        return value * (1.0 - weight * (1.0 - economy))
+
+    return RubricSet(
+        [*RUBRICS.rubrics, call_economy],
+        reward=reward,
+        passed=lambda scores: scores.get("all_fields_correct") == 1.0 and scores.get("protocol") == 1.0,
+    )

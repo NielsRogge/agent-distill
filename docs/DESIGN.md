@@ -409,8 +409,8 @@ The stage graph is the one in url-extraction's `pipeline.py`, rewritten around a
 | `traces` | Sharded teacher episodes. Accepted when `passed`. | `<run>-traces` (episodes, sessions), `<run>-raw` (raw logs, always private) |
 | `sft` | LoRA SFT on accepted traces of one `harness@version`, with loss on assistant turns only. | `<run>-lora` |
 | `merge` | Merges the SFT adapter into the student. | `<run>-sft-merged` |
-| `probe` | K attempts per row under rollout conditions; keeps rows solved on some attempts but not all. | `qualified-ids.txt` in `<run>-eval/difficulty/` |
-| `grpo` | GRPO in the harness with `reward` from the rubric set, then a merge. | `<run>-grpo-lora`, `<run>-grpo-merged` |
+| `probe` | K attempts per row under rollout conditions with GRPO's starting policy; keeps rows solved on some attempts but not all. | `qualified-ids.txt` in `<run>-eval/difficulty/` |
+| `grpo` | GRPO in the harness with `reward` from the rubric set, then a merge. It starts from `<run>-sft-merged`, or from `[grpo] start` (e.g. the untrained student, with no SFT step). | `<run>-grpo-lora`, `<run>-grpo-merged` |
 | `opd` | On-policy distillation: the student plays in the harness, a teacher with its tokenizer scores every token it wrote (see below). | `<run>-opd-lora`, `<run>-opd-rollouts` |
 | `eval` | Base, SFT, GRPO and teacher variants over the splits, with summaries and McNemar tests. | `<run>-eval`, `<run>-eval-raw` (always private) |
 | `publish` | Credential scan, visibility changes, collection notes, cards. | (Hub settings) |

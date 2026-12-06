@@ -319,3 +319,49 @@ def test_v2_task_is_the_v1_task_on_dataset_v2() -> None:
         TASK.limits,
         TASK.workspace_prefix,
     )
+
+
+CALL_TASKS = {0.2: "examples/paper-urls/task_v2_calls_w20.py", 0.4: "examples/paper-urls/task_v2_calls_w40.py"}
+
+
+@pytest.mark.parametrize("weight", sorted(CALL_TASKS))
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_call_economy_changes_only_the_train_reward(weight: float, case: str) -> None:
+    # task_v2_calls_w*.py (GRPO from base-think): `call_economy` is train_only, so evaluation (reward, passed and every
+    # shared score) is task_v2's exactly, and the train reward is task_v2's times `1 - w * tool_calls / 15`.
+    calls = load_task(CALL_TASKS[weight])
+    v2 = load_task("examples/paper-urls/task_v2.py")
+    assert (calls.name, calls.dataset, calls.limits, calls.system_prompt) == (
+        v2.name, v2.dataset, v2.limits, v2.system_prompt
+    )  # fmt: skip
+    data, ep = episode(case)
+    context = episode_context(ep, data, limits=Limits(max_tool_calls=MAX_TOOL_CALLS))
+    for mode in ("eval", "train"):
+        base, economy = v2.rubrics.score(context, mode=mode), calls.rubrics.score(context, mode=mode)
+        assert {name: economy.scores[name] for name in base.scores} == base.scores
+        assert economy.passed is base.passed
+        if mode == "eval":
+            assert economy.reward == base.reward
+        else:
+            factor = 1 - weight * min(ep.tool_calls, TOOL_BUDGET) / TOOL_BUDGET
+            assert economy.reward == pytest.approx(base.reward * factor)
+    assert calls.rubrics["call_economy"].train_only and calls.rubrics["call_economy"].neutral == 1.0
+
+
+def test_call_economy_keeps_correctness_first() -> None:
+    # Below weight 0.5 a fully correct episode at the call limit still outscores a half-correct one with no calls.
+    rubrics = RUBRICS_MOD.call_economy_rubrics(0.4)
+    full = {
+        "url_correctness": 1.0,
+        "protocol": 1.0,
+        "no_shortcut": 1.0,
+        "tool_efficiency": 0.1 / 15,
+        "call_economy": 1 / 15,
+    }
+    half = {"url_correctness": 0.5, "protocol": 1.0, "no_shortcut": 1.0, "tool_efficiency": 0.0, "call_economy": 1.0}
+    assert rubrics.reward(full, "train") > rubrics.reward(half, "train")
+    assert rubrics.reward({**full, "call_economy": 0.2}, "eval") == rubrics.reward(
+        {**full, "call_economy": 1.0}, "eval"
+    )
+    with pytest.raises(ValueError):
+        RUBRICS_MOD.call_economy_rubrics(0.5)
