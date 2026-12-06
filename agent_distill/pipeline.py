@@ -387,7 +387,7 @@ def served_job(
         ]
     )
     if stage == "probe":
-        flavor = student.probe.flavor or serve.flavor
+        flavor = run.config.probe.flavor or student.probe.flavor or serve.flavor
         timeout = run.config.probe.timeout or student.probe.timeout
     else:
         flavor = run.config.eval.flavor or serve.flavor

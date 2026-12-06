@@ -152,6 +152,50 @@ def test_lfm3_mixed_grpo_run_config_builds_merge_and_simple_grpo():
     assert "--vllm-version 0.34.0" in grpo_job.command
 
 
+def test_rollouts_of_a_mixed_pool_keep_each_rows_limits(monkeypatch):
+    """GRPO rollouts play each row with the task's `row_limits` (a mixed factual/open-ended pool), else the stage's."""
+    from contextlib import asynccontextmanager
+
+    from agent_distill.episode import Episode
+    from agent_distill.rubrics import RubricSet, programmatic
+    from agent_distill.task import Task, TextAnswer
+
+    @programmatic
+    def answered(answer):
+        return 1.0 if answer else 0.0
+
+    seen = {}
+
+    class Harness:
+        @asynccontextmanager
+        async def session(self, endpoints, *, cache=None, task=None):
+            yield "runner"
+
+        async def run_episode(self, runner, task, row, endpoint, limits):
+            seen[row["id"]] = limits
+            return Episode(task="t", row_id=row["id"], harness="pi", harness_version="1.6.0", model="m", answer="a")
+
+    open_limits = Limits(timeout=600, max_tool_calls=20)
+    rows = [{"id": "f", "kind": "factual"}, {"id": "o", "kind": "open_ended"}]
+    task = Task(
+        name="t",
+        dataset=None,
+        prompt=lambda r: r["id"],
+        answer=TextAnswer(),
+        rubrics=RubricSet([answered]),
+        row_id=lambda r: r["id"],
+        row_limits=lambda r: open_limits if r["kind"] == "open_ended" else None,
+    )
+    built = factory(rows=rows, timeout=300, max_tool_calls=15)
+    built._task, built._harness, built._capture, built._capture_url = task, Harness(), object(), "http://capture"
+    monkeypatch.setattr(grpo.HarnessCaptureSession, "_mint_capture_session", lambda self: "capture-id")
+    for row in rows:
+        session = grpo.HarnessCaptureSession(built, row, "ep")
+        asyncio.run(session._run())
+        assert session.result.reward == 1.0
+    assert seen == {"f": Limits(timeout=300, max_tool_calls=15), "o": open_limits}
+
+
 def test_lfm3_paper_urls_grpo150_overrides_flavor_and_reuses_51():
     """The full-length LFM3 GRPO: one RTX PRO 6000 shared by vLLM and the trainer, #51's SFT merge and probe pool."""
     import shlex
@@ -239,3 +283,17 @@ def test_rollout_with_an_upstream_error_is_dropped_not_scored(capsys):
     assert outcomes == {"s1": 0, "s2": 1}
     lines = [json.loads(line.split("[rollout] ", 1)[1]) for line in capsys.readouterr().out.splitlines()]
     assert [line["dropped"] is None for line in lines] == [True, False]
+
+
+def test_simple_backend_targets_the_sft_modules_of_the_text_only_model():
+    # The simple backend loads Qwen3.5 text-only (as SFT does): no `language_model` prefix, so the TRL regex matches
+    # nothing; it targets the profile's SFT modules instead. TRL keeps its multimodal regex; explicit values win.
+    from agent_distill.config import load_profile
+
+    qwen = load_profile("students", "qwen3.5-4b-think")
+    base = ["--task", "t", "--harness", "pi@1.6.0", "--student", "qwen3.5-4b-think", "--model", "m"]
+    simple = grpo.lora_targets(grpo.parse_args([*base, "--trainer", "simple"]), qwen)
+    assert simple == [m for m in qwen.lora.sft_target_modules.split(",")] and "in_proj_qkv" in simple
+    assert grpo.lora_targets(grpo.parse_args(base), qwen) == grpo.QWEN35_LANGUAGE_LORA_REGEX
+    explicit = grpo.parse_args([*base, "--trainer", "simple", "--lora-target-modules", "q_proj,v_proj"])
+    assert grpo.lora_targets(explicit, qwen) == ["q_proj", "v_proj"]

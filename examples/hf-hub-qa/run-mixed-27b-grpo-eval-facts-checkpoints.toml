@@ -1,0 +1,39 @@
+# When did the mixed-pool GRPO student (`run-mixed-27b-grpo.toml`) switch from the `hf` CLI to `curl` scraping? Factual
+# CLI evaluation of its intermediate checkpoints (the `checkpoint-N/` adapters of its GRPO LoRA repo, served on the #44
+# merge), with the setup of `run-mixed-27b-grpo-eval-facts.toml`: all 377 `test` rows of
+# `agent-distillation-hf/hf-hub-facts-v2`, 1 episode, 300 s, 15 calls, evaluation decoding (temperature 0.6, top-p 0.95,
+# top-k 20), `pi@1.6.0`, vLLM 0.34.0. Step 24 is the published final student (`grpo-mixed`, 314/377).
+#
+#   distill run examples/hf-hub-qa/run-mixed-27b-grpo-eval-facts-checkpoints.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-mixed-27b-grpo-checkpoints-hf-hub-qa-v2-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["test"]
+limit = 377  # all v2 test questions
+concurrency = 4  # anonymous Hub API rate limits
+timeout = 300
+max_tool_calls = 15
+flavor = "a100-large"
+job_timeout = "100m"  # the final student took ~65 min
+
+[eval.models]
+step-4 = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged+agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-lora/checkpoint-4"
+step-8 = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged+agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-lora/checkpoint-8"
+step-12 = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged+agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-lora/checkpoint-12"
+step-16 = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-sft-merged+agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-lora/checkpoint-16"
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 20  # worst case 4 jobs x 100 min on one A100 ($2.50/h) = $16.7; expected ~$12-14

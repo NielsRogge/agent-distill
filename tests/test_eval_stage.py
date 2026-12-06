@@ -36,7 +36,8 @@ class Rubrics:
         return RubricResult(scores={"r": 1.0}, reward=1.0, passed=True, mode=mode)
 
 
-TASK = SimpleNamespace(name="t", row_id=lambda row: row["id"], rubrics=Rubrics(), missing_commands=lambda: [])
+TASK = SimpleNamespace(name="t", row_id=lambda row: row["id"], rubrics=Rubrics(), missing_commands=lambda: [],
+                       limits_for=lambda row, default: default)  # fmt: skip
 ROWS = [{"id": str(i)} for i in range(1, 6)]
 
 
@@ -102,6 +103,26 @@ def test_run_label_skips_harness_failures_and_restarts(tmp_path) -> None:
     assert writer.done() == {("base", str(i)) for i in range(1, 6)}
     raws = read_jsonl(writer.raw)
     assert {r["row_id"] for r in raws} == {str(i) for i in range(1, 6)} and raws[0]["raw"] == [{"id": "1"}]
+
+
+def test_each_row_runs_with_its_own_limits(tmp_path) -> None:
+    """A composite task's `row_limits` reach the harness per row (probe and eval of a mixed pool)."""
+    from agent_distill.task import Task, TextAnswer
+
+    seen: dict[str, Limits] = {}
+
+    class Recording(FakeHarness):
+        async def run_episode(self, runner, task, row, endpoint, limits):
+            seen[row["id"]] = limits
+            return await super().run_episode(runner, task, row, endpoint, limits)
+
+    slow = Limits(timeout=600, max_tool_calls=20)
+    task = Task(name="t", dataset=None, prompt="q", answer=TextAnswer(), rubrics=Rubrics(), row_id=lambda r: r["id"],
+                row_limits=lambda row: slow if row["id"] in {"2", "4"} else None)  # fmt: skip
+    stage = Limits(timeout=300, max_tool_calls=15)
+    asyncio.run(common.run_episodes(Recording(), task, ROWS, ENDPOINT, RecordWriter(tmp_path / "eval", "base/test"),
+                                    common.Plan(label="base"), limits=stage, cache=None, concurrency=1))  # fmt: skip
+    assert seen == {"1": stage, "2": slow, "3": stage, "4": slow, "5": stage}
 
 
 def test_run_label_gives_up_after_max_restarts(tmp_path) -> None:
@@ -584,3 +605,24 @@ def test_private_or_missing_datasets_pass_and_traces_check_their_own_repos(hub) 
         pipeline.check_episode_repos(run, ["traces"], reprivatize=False, dry_run=True)
     assert pipeline.check_episode_repos(run, ["sft", "merge", "grpo", "publish"], reprivatize=False,
                                         dry_run=True) == []  # fmt: skip
+
+
+def test_adapter_snapshot_reads_a_repo_subfolder(monkeypatch, tmp_path) -> None:
+    """`org/name/checkpoint-8` evaluates one checkpoint of an adapter repo, downloading only that subfolder."""
+    import huggingface_hub
+
+    calls = []
+
+    def fake_snapshot(repo, allow_patterns=None):
+        calls.append((repo, allow_patterns))
+        (tmp_path / "checkpoint-8").mkdir(exist_ok=True)
+        (tmp_path / "checkpoint-8" / "adapter_config.json").write_text("{}")
+        return str(tmp_path)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot)
+    assert eval_stage.adapter_snapshot("org/run-grpo-lora/checkpoint-8") == str(tmp_path / "checkpoint-8")
+    assert eval_stage.adapter_snapshot("org/run-grpo-lora") == str(tmp_path)
+    assert calls == [("org/run-grpo-lora", ["checkpoint-8/*"]), ("org/run-grpo-lora", None)]
+    assert eval_stage.adapter_snapshot(str(tmp_path)) == str(tmp_path)  # a local folder as is
+    with pytest.raises(SystemExit, match=r"no adapter_config\.json"):
+        eval_stage.adapter_snapshot("org/run-grpo-lora/checkpoint-99")

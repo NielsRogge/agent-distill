@@ -228,9 +228,10 @@ class HarnessCaptureSession:
             small_model=True,  # OpenCode 1.x title calls go through the capture too, never to another model
         )
         harness, task = factory.harness, factory.task
+        limits = task.limits_for(self.row, factory.limits)  # a mixed pool's rows keep their own evaluation's limits
         async with harness.session([endpoint], cache=factory.cache, task=task) as runner:
-            self.episode = await harness.run_episode(runner, task, self.row, endpoint, factory.limits)
-        context = episode_context(self.episode, self.row, limits=factory.limits, task=task, judge=factory.judge)
+            self.episode = await harness.run_episode(runner, task, self.row, endpoint, limits)
+        context = episode_context(self.episode, self.row, limits=limits, task=task, judge=factory.judge)
         self.result = await task.rubrics.ascore(context, mode="train")
 
 
@@ -645,6 +646,10 @@ def factory_kwargs(args: argparse.Namespace, student: Any, rows: list[dict[str, 
 
 def lora_targets(args: argparse.Namespace, student: Any) -> Any:
     value = args.lora_target_modules or student.lora.grpo_target_modules
+    if not value and args.trainer == "simple":
+        # The simple backend loads the student as SFT does (`[sft] model_class`, text-only for Qwen3.5), whose module
+        # names carry no `language_model` prefix: target SFT's modules, whose adapters vLLM already serves.
+        value = student.lora.sft_target_modules
     if not value:
         return QWEN35_LANGUAGE_LORA_REGEX
     if isinstance(value, str) and "," in value and not any(ch in value for ch in r"\[]()*+?"):

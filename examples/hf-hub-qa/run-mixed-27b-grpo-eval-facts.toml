@@ -1,0 +1,34 @@
+# Factual CLI evaluation of `run-mixed-27b-grpo.toml`'s student (mixed-pool GRPO from #44): all 377 `test` rows of
+# `agent-distillation-hf/hf-hub-facts-v2`, 1 episode, 300 s, 15 calls, `pi@1.6.0`, vLLM 0.34.0. The references are
+# their published records (#44: `sft` in `qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-eval`; OPD run 2:
+# `opd-skill` in `qwen35-4b-think-opd-skill-27b-hf-hub-qa-pi-160-eval`); compare with `analyze_repeated.py --attempts 1`.
+#
+#   distill run examples/hf-hub-qa/run-mixed-27b-grpo-eval-facts.toml --dry-run
+task = "."
+teacher = "glm-5.3"
+student = "qwen3.5-4b-think"
+harness = "pi@1.6.0"
+name = "qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-v2-pi-160"
+stages = ["eval"]
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"  # pragma: allowlist secret
+collection = "agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08"  # Hub QA · Qwen3.5 (family)
+raw_logs = false
+
+[eval]
+splits = ["test"]
+limit = 377  # all v2 test questions
+concurrency = 4  # anonymous Hub API rate limits
+timeout = 300
+max_tool_calls = 15
+flavor = "a100-large"
+
+[eval.models]
+grpo-mixed = "agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-hf-hub-qa-pi-160-grpo-merged"
+
+[budget]
+traces_usd = 0
+judge_usd = 0
+gpu_usd = 15
