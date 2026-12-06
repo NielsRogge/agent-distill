@@ -1046,6 +1046,92 @@ Artifacts:
   - [CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-skill-27b-hf-hub-qa-pi-160-eval);
   - [open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-opd-skill-27b-hf-hub-qa-judged-repeated-pi-160-eval).
 
+### Mixed-pool GRPO from the real #44 (`run-mixed-27b-grpo-v2.toml`): no forgetting, no gain
+
+The first mixed-pool run (next section) never started from #44: the merge stage dropped the #44 adapter, so its
+probe, GRPO and evaluations ran on the untrained base. The correction and the merge-stage fix are in their own PR. This
+run repeats it from the real #44 with the fixed merge.
+- **Byte check:** before the probe, the run's `sft-merged` was compared with `Qwen/Qwen3.5-4B`. All 10 sampled
+  LoRA-targeted tensors differ, the untargeted ones are identical, and the merge log shows 496/496 adapter keys
+  aligned. The final `grpo-merged` differs from both the start and the base (0/10 identical).
+- **Probe (320 train rows × 4, temperature 0.8):** these are #44's numbers, not the base's.
+  - Factual: 97% of episodes passed at 3.6 calls; pass/4 histogram {0: 1, 2: 2, 3: 22, 4: 239}, so 24 rows qualified.
+  - Open-ended: 70% passed at 6.8 calls; histogram {0: 2, 1: 11, 2: 8, 3: 11, 4: 24}, so 30 rows qualified.
+  - Draws were weighted 1:1 (factual ×5, open-ended ×4: 120 : 120), from 54 distinct rows.
+- **Training:** the first run's settings. The `simple` backend, KL β 0.04 to #44, vLLM and trainer on one H200,
+  LoRA r32, lr 1e-5.
+  - 24 steps × 4 prompts × 8 rollouts in 2 h 7 min. 746 of 768 rollouts were scored; the judge cap ($7) was reached
+    during step 24, whose open-ended rollouts were dropped as unscorable. 92 of 96 groups carried signal.
+  - KL to #44 rose from 1.0e-3 to 2.9e-3 per token. Steps 2 and 12 had transient KL / gradient spikes (0.23 and
+    0.91 per token, gradient norms 11 and 24, clipped to 1), and each was back to normal by the next step.
+  - Mean reward over steps 1–8 / 9–16 / 17–24 was 0.93 / 0.93 / 0.89, at 5.6 / 5.8 / 5.8 calls.
+  - A 3-step budget pilot ran first (`…-v2-…-pilot-grpo-lora`) at about 336 s per step.
+
+**Results** (2026-12-06, `pi@1.6.0`, vLLM 0.34.0; the references are their published records). Open-ended is the
+mean per-question pass rate with a 95% CI:
+
+| Open-ended (204 = seed 51 + test 153, 2 episodes) | Seed | Test | All | Calls mean (med) | Call-limit fails | Judge fails | Grounded-gate fails |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Mixed-pool GRPO from #44** | 0.784 | 0.788 | **0.787 (160.5)** [0.74, 0.83] | 5.9 (4) | 13 / 408 | 47 | 25 |
+| #44 | 0.804 | 0.781 | 0.787 (160.5) [0.74, 0.83] | 5.9 (4) | 20 / 408 | 42 | 21 |
+| OPD run 2 | 0.814 | 0.794 | 0.799 (163) [0.75, 0.84] | **3.9 (3)** | **5 / 408** | 51 | 18 |
+| Qwen3.5-4B, untrained | 0.608 | 0.634 | 0.627 (128) [0.57, 0.68] | 7.3 (5) | 42 / 408 | 86 | 8 |
+
+| Factual CLI (377, 1 episode) | Passed | Calls mean (med) | Call-limit fails | `hf_errors` | `read_skill` | Episodes with `curl` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Mixed-pool GRPO from #44** | 364 (96.6%) | 2.72 (2) | **0** | **0.07** | 133 | 1 |
+| #44 | 365 (96.8%) | 3.26 (3) | 3 | 0.16 | 211 | 4 |
+| OPD run 2 | **367 (97.3%)** | **2.45 (2)** | 1 | 0.17 | 0 | 0 |
+| Qwen3.5-4B, untrained | 314 (83.3%) | 6.31 (4) | 47 | 1.60 | 1 | 100 |
+
+Paired tests. Open-ended: the difference in questions, the 95% CI of the per-question difference, won / lost and the
+sign-flip `p`. Factual: won / lost and the exact McNemar `p`.
+
+| GRPO from #44 vs … | Open-ended all (204) | Open-ended test (153) | Factual CLI (377) |
+| --- | --- | --- | --- |
+| #44 | 0.0 [−0.04, +0.04], 32 / 36, p = 1.0 | +1.0, 25 / 27, p = 0.91 | 364 vs 365: 8 / 9, p = 1.0 |
+| OPD run 2 | −2.5 [−0.06, +0.04], 35 / 43, p = 0.69 | −1.0, 27 / 32, p = 0.91 | 364 vs 367: 4 / 7, p = 0.55 |
+| Untrained base | **+32.5 [+0.10, +0.22], 70 / 25, p < 0.001** | **+23.5, 51 / 17, p < 0.001** | **364 vs 314: 56 / 6, p = 3e-11** (`test[:150]`: 18 / 4, p = 0.0043) |
+
+These setups detect about 13–14 open-ended questions against #44 and OPD run 2. Agent noise (questions whose two
+episodes disagree) is 26%, against 25% for #44. With attempt 1 only, the open-ended scores are 0.799 (GRPO) and
+0.779 (#44). The base's factual reference is its full 377-row run, which #54 published under a GRPO label (see the
+merge-stage correction).
+
+**Reading.**
+- **No forgetting:** mixing factual prompts into the pool kept factual CLI at #44's level (364 against 365). What
+  F3 and #54 seemed to show about GRPO and forgetting came from the merge bug, not from GRPO.
+- **No open-ended gain:** 0.787 against 0.787, with a CI of ±0.04 per question. The training reward did not rise
+  either.
+  - The pool was small and mostly solved: 54 distinct rows, two-thirds of them 3-of-4 passes.
+  - The probe at temperature 0.8 found few factual rows to learn from (24 of 264).
+- **Somewhat cheaper on factual questions:**
+  - 2.72 calls per episode against 3.26, with no call-limit failure (#44: 3) and half the CLI rejections.
+  - Skill reads fell from 211 to 133. The student still looks up the skill, unlike either OPD student.
+  - Open-ended calls are unchanged (5.9). Call-limit failures fell from 20 to 13 of 408, inside the noise.
+- **OPD run 2 is still the better follow-up** on efficiency: it reaches the same open-ended accuracy (−2.5, p = 0.69)
+  with a third fewer open-ended calls (3.9) and a quarter of the call-limit failures.
+
+Spend: about $45 of the approved ~$46.
+- GPU, about $28:
+  - merges $2.5;
+  - probe on 2x A100, $5.3;
+  - pilot $1.7;
+  - GRPO on H200, 2 h 7 min, $10.6;
+  - factual eval on A100, $2.2;
+  - open-ended eval on A100, $3.0.
+- Gemini judge, about $18: probe $3.8, pilot $0.5, GRPO $7.0, open-ended eval about $7.
+
+Artifacts, in [Hub QA · Qwen3.5](https://huggingface.co/collections/agent-distillation-hf/hub-qa-qwen35-6b0a9ec11b5ead9f4c863b08):
+- models (public):
+  [GRPO LoRA](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-v2-hf-hub-qa-pi-160-grpo-lora)
+  on the [#44 merge](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-v2-hf-hub-qa-pi-160-sft-merged),
+  [merged](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-v2-hf-hub-qa-pi-160-grpo-merged);
+- datasets, public after the credential scan, with Pi `sessions/`:
+  [probe](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-v2-hf-hub-qa-pi-160-eval),
+  [factual CLI eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-v2-hf-hub-qa-v2-pi-160-eval),
+  [open-ended eval](https://huggingface.co/datasets/agent-distillation-hf/qwen35-4b-think-mixed-27b-grpo-v2-hf-hub-qa-judged-repeated-pi-160-eval). <!-- pragma: allowlist secret -->
+
 ### Mixed-pool GRPO from #44 (`run-mixed-27b-grpo.toml`): a negative result
 
 F3 trained GRPO on open-ended prompts only and lost 12.7 points of factual CLI. This run tests the obvious fix: GRPO from
@@ -1266,6 +1352,11 @@ uv run --extra hub python examples/hf-hub-qa/analyze_opd.py \
   --dataset agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-pi-160-eval --splits test --limit 15
 uv run --extra hub python examples/hf-hub-qa/analyze_repeated.py --labels opd start44 \
   --dataset agent-distillation-hf/qwen35-4b-think-opd-27b-hf-hub-qa-judged-repeated-pi-160-eval
+
+# Mixed-pool GRPO re-run from the real #44 (fixed merge), then its two evaluations
+uv run distill run examples/hf-hub-qa/run-mixed-27b-grpo-v2.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-mixed-27b-grpo-v2-eval-facts.toml --dry-run
+uv run distill run examples/hf-hub-qa/run-repeated-judged-mixed-27b-grpo-v2.toml --dry-run
 
 # Mixed-pool GRPO from #44 (merge, probe, 3-step pilot under its own name, GRPO), then its two evaluations
 uv run distill run examples/hf-hub-qa/run-mixed-27b-grpo.toml --dry-run
