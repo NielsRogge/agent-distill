@@ -605,3 +605,24 @@ def test_private_or_missing_datasets_pass_and_traces_check_their_own_repos(hub) 
         pipeline.check_episode_repos(run, ["traces"], reprivatize=False, dry_run=True)
     assert pipeline.check_episode_repos(run, ["sft", "merge", "grpo", "publish"], reprivatize=False,
                                         dry_run=True) == []  # fmt: skip
+
+
+def test_adapter_snapshot_reads_a_repo_subfolder(monkeypatch, tmp_path) -> None:
+    """`org/name/checkpoint-8` evaluates one checkpoint of an adapter repo, downloading only that subfolder."""
+    import huggingface_hub
+
+    calls = []
+
+    def fake_snapshot(repo, allow_patterns=None):
+        calls.append((repo, allow_patterns))
+        (tmp_path / "checkpoint-8").mkdir(exist_ok=True)
+        (tmp_path / "checkpoint-8" / "adapter_config.json").write_text("{}")
+        return str(tmp_path)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot)
+    assert eval_stage.adapter_snapshot("org/run-grpo-lora/checkpoint-8") == str(tmp_path / "checkpoint-8")
+    assert eval_stage.adapter_snapshot("org/run-grpo-lora") == str(tmp_path)
+    assert calls == [("org/run-grpo-lora", ["checkpoint-8/*"]), ("org/run-grpo-lora", None)]
+    assert eval_stage.adapter_snapshot(str(tmp_path)) == str(tmp_path)  # a local folder as is
+    with pytest.raises(SystemExit, match=r"no adapter_config\.json"):
+        eval_stage.adapter_snapshot("org/run-grpo-lora/checkpoint-99")

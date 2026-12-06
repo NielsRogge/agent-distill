@@ -110,6 +110,24 @@ def stop_process(process: subprocess.Popen) -> None:
             os.killpg(os.getpgid(process.pid), signal.SIGKILL)
 
 
+def adapter_snapshot(spec: str) -> str:
+    """A local folder holding the adapter: `spec` itself if it is a folder, else the Hub repo `org/name`, or one of its
+    subfolders written `org/name/<subfolder>` (e.g. a GRPO run's `checkpoint-8/`), downloading only that subfolder."""
+    if Path(spec).is_dir():
+        return spec
+    from huggingface_hub import snapshot_download
+
+    parts = spec.split("/")
+    if len(parts) <= 2:
+        return snapshot_download(spec)
+    repo, subfolder = "/".join(parts[:2]), "/".join(parts[2:])
+    root = snapshot_download(repo, allow_patterns=[f"{subfolder}/*"])
+    path = Path(root) / subfolder
+    if not (path / "adapter_config.json").is_file():
+        raise SystemExit(f"no adapter_config.json in {repo}/{subfolder}")
+    return str(path)
+
+
 def prepare_text_adapter(source: str, destination: Path, converter: str = "") -> str:
     """Make a trained adapter servable by text-only vLLM (url-extraction `prepare_text_adapter`).
 
@@ -436,9 +454,7 @@ def main(argv: list[str] | None = None) -> None:
 
     adapter_path = ""
     if args.adapter:
-        from huggingface_hub import snapshot_download
-
-        snapshot = args.adapter if Path(args.adapter).is_dir() else snapshot_download(args.adapter)
+        snapshot = adapter_snapshot(args.adapter)
         adapter_path = prepare_text_adapter(snapshot, cache / "text-adapter", student.lora.adapter_converter)
     serve = student.serve
     base_url = f"http://127.0.0.1:{VLLM_PORT}/v1"
