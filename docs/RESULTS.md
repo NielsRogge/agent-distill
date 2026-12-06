@@ -32,6 +32,7 @@ on the same questions. All runs use `pi@1.6.0` and vLLM 0.34.0. The new numbers 
 | **Qwen3.5-4B mixed grounded, 397B open-ended traces, seed 0** | 366 (97.1%) ¹ | — | **0.755 [0.708, 0.799]** ¹ | $10.7 SFT (H200) + $12.5 traces and rewrite | 1× A100 |
 | **… same recipe, training seed 1** | **367 (97.3%)** | — | **0.762 [0.713, 0.806]** | $10.5 SFT (H200), same traces | 1× A100 |
 | Qwen3.5-4B base, thinking (re-run; served as #54's `grpo-merged`) ⁵ | 314 (83.3%) | — | 0.642 [0.591, 0.694] | — | 1× A100 |
+| Qwen3.5-4B mixed-pool GRPO from #44 (fixed merge) ⁶ | 364 (96.6%) | — | 0.787 [0.740, 0.828] | $10.6 GRPO (H200) + $7 judge, on a $9 probe | 1× A100 |
 | LFM3-1.7B base, thinking | 330 (87.5%) ¹ | — | 0.382 [0.328, 0.439] | — | 1× L4 |
 | LFM3-1.7B recipe (a) | 366 (97.1%) ¹ | 358 (95.0%) ⁴ | 0.159 [0.118, 0.201] | $5.5 SFT (L4), on the shared GLM-5.3 traces | 1× L4 |
 | Inkling-2-Mini (8k context), base | 363 (96.3%) ¹ | 365 (96.8%) | not re-scored ² | — | 1× RTX PRO 6000 |
@@ -48,6 +49,9 @@ that size only differences of about 10 questions can be detected.
 evaluated checkpoint is byte-identical to the untrained Qwen3.5-4B. The row is the base's first full-377 factual CLI
 run (127/150 on `test[:150]`, against the earlier 130/150, p = 0.68) and a second open-ended base run (vs `base` 0.627:
 +3 of 204, p = 0.70). See [the merge-stage bug](../examples/hf-hub-qa/README.md#merge-stage-bug-recipe-a-adapters-merged-as-the-untrained-base).
+⁶ 2026-12-06, `run-mixed-27b-grpo-v2.toml`: GRPO from the real #44 on a 1:1 factual / open-ended probe pool, with
+KL to #44. It is level with #44 on both setups: open-ended 0 of 204 (32 / 36, p = 1.0), factual 8 / 9 (p = 1.0). It
+makes fewer factual calls (2.72 against 3.26, no call-limit failures).
 ⁴ The MCP-trained LFM3 adapter (`lfm3-17b-think-sft-hf-hub-qa-mcp-v2-glm-53-pi-160-lora`). On CLI it is the CLI-trained
 adapter.
 
