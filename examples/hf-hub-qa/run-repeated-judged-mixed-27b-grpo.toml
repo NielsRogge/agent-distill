@@ -1,3 +1,5 @@
+# NOTE (2026-12-06): the `*-sft-merged` / `*-grpo-merged` repos of this run named below were byte-identical to Qwen/Qwen3.5-4B
+# (the merge stage dropped the adapter) and were deleted from the Hub; kept here as the record of what ran.
 # Open-ended evaluation of `run-mixed-27b-grpo.toml`'s student (mixed-pool GRPO from #44) on the reliable setup of
 # `run-repeated-judged.toml` (#43): the 51 `seed` plus the 153 held-out `test` questions, 2 episodes per question,
 # 600 s, 20 tool calls, the Gemini judge, `pi@1.6.0`, vLLM 0.34.0, one A100. The references are their published

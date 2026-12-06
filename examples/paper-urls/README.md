@@ -61,7 +61,7 @@ Field accuracy (95% paper-level bootstrap interval), papers with every field cor
 | **GLM-5.3 SFT + GRPO (recipe (a)), 150 steps** | **72.5% (65.4–79.6)** | 116 | 5.3 |
 
 † **Correction (2026-12-06):** this arm's GRPO started from `qwen35-4b-think-cfx-a-paper-urls-v2-glm-53-opencode-124-sft-merged`,
-which is byte-identical to the untrained Qwen3.5-4B. The merge stage dropped the recipe-(a) SFT adapter (trained on the
+which was byte-identical to the untrained Qwen3.5-4B (deleted from the Hub on 2026-12-06). The merge stage dropped the recipe-(a) SFT adapter (trained on the
 text-only class; see [the merge-stage bug](../hf-hub-qa/README.md#merge-stage-bug-recipe-a-adapters-merged-as-the-untrained-base)).
 Its probe measured the base, and the 81.8% is GRPO from the untrained base-think model, trained with the TRL 404 bias
 noted below. It is not SFT followed by GRPO. The arm's SFT row (63.6%, base + adapter) is valid. The rows below that

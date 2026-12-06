@@ -1,3 +1,5 @@
+# NOTE (2026-12-06): the `*-sft-merged` / `*-grpo-merged` repos of this run named below were byte-identical to Qwen/Qwen3.5-4B
+# (the merge stage dropped the adapter) and were deleted from the Hub; kept here as the record of what ran.
 # When did the mixed-pool GRPO student (`run-mixed-27b-grpo.toml`) switch from the `hf` CLI to `curl` scraping? Factual
 # CLI evaluation of its intermediate checkpoints (the `checkpoint-N/` adapters of its GRPO LoRA repo, served on the #44
 # merge), with the setup of `run-mixed-27b-grpo-eval-facts.toml`: all 377 `test` rows of
