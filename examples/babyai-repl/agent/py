@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""`py`: run Python in the episode's persistent game session (examples/babyai-repl).
+
+    py <<'EOF'
+    print(obs)
+    EOF
+    py -c 'step("forward")'
+    py script.py
+
+Starts the session on first use. Variables persist between calls; the game state is in `obs`, `mission`, `step()`.
+"""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+
+def game_dir() -> str:
+    here = os.getcwd()
+    while True:
+        candidate = os.path.join(here, ".game")
+        if os.path.exists(os.path.join(candidate, "env.sock")):
+            return candidate
+        parent = os.path.dirname(here)
+        if parent == here:
+            break
+        here = parent
+    home = os.environ.get("HOME", "")
+    candidate = os.path.join(os.path.dirname(home), "workspace", ".game")
+    if home and os.path.exists(os.path.join(candidate, "env.sock")):
+        return candidate
+    sys.exit("py: no game here (run py from the episode's workspace)")
+
+
+def connect(path: str) -> socket.socket | None:
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.connect(path)
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if args[:1] == ["-c"] and len(args) >= 2:
+        code = args[1]
+    elif args and args[0] not in ("-", "-c"):
+        with open(args[0]) as handle:
+            code = handle.read()
+    else:
+        code = sys.stdin.read()
+    folder = game_dir()
+    path = os.path.join(folder, "kernel.sock")
+    sock = connect(path)
+    if sock is None:
+        subprocess.Popen([sys.executable, os.path.join(folder, "kernel.py"), folder], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(os.path.join(folder, "kernel.log"), "a"))  # noqa: SIM115
+        for _ in range(300):
+            time.sleep(0.05)
+            sock = connect(path)
+            if sock is not None:
+                break
+        if sock is None:
+            log = os.path.join(folder, "kernel.log")
+            detail = open(log).read()[-1000:] if os.path.exists(log) else ""  # noqa: SIM115
+            sys.exit(f"py: the session did not start\n{detail}")
+    with sock, sock.makefile("rwb") as stream:
+        stream.write((json.dumps({"code": code}) + "\n").encode())
+        stream.flush()
+        line = stream.readline()
+    if not line:
+        sys.exit("py: the session closed without replying")
+    sys.stdout.write(json.loads(line)["output"])
+
+
+if __name__ == "__main__":
+    main()

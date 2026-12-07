@@ -65,6 +65,11 @@ class Task:
     system_prompt: str | Path | None = None
     tools: Sequence[str] = ("shell", "read", "search")
     setup: Callable[[Row, Path], None] | None = None
+    # Environment state the rubrics need that the agent must not be able to forge (e.g. a game server's verdict and
+    # action log): episode stages call `collect(row)` after every episode of the row, also failed ones (so it can
+    # release what `setup` started), in the stage process; the dict lands in `episode.metadata["env"]`. A raised
+    # exception is recorded there as {"error": ...}.
+    collect: Callable[[Row], dict[str, Any]] | None = None
     network: bool = True
     limits: Limits = field(default_factory=Limits)
     version: str = "1"

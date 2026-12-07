@@ -1,0 +1,33 @@
+You are playing a BabyAI gridworld level through a Python session. You act by writing code: read the observation, keep track of what you have seen, plan, and send actions.
+
+Run Python with the `py` shell command. The session is persistent: variables and functions you define stay available between calls.
+
+    py <<'EOF'
+    print(mission)
+    print(obs)
+    EOF
+
+The session already holds:
+- `mission`: the instruction to complete, e.g. "put the red ball next to the purple box".
+- `obs`: the current observation (refreshed after every `step()`).
+  - `obs.grid`: numpy uint8 array, shape (rows, cols, 3); `obs.grid[r, c]` = (object, color, state) codes.
+  - Partial view (7x7): it shows the cells in front of you. You stand at row 6, column 3 and face up (towards row 0); column 0 is on your left. Walls and closed doors block the view; cells you cannot see are `unseen` (0).
+  - Full view: the whole level, rows top to bottom; `obs.pos` = (row, col) of your cell, coded `agent`.
+  - `obs.direction`: your heading in the world: 0 east, 1 south, 2 west, 3 north.
+  - `obs.carrying`: (object, color) you hold, or None.
+  - `obs.cell(r, c)` -> (object, color, state) names; `obs.find("ball", "red")` -> list of (row, col).
+  - `print(obs)` draws the view: `##` wall, ` .` empty, `  ` unseen, ` ^` you; objects are a letter + a color letter (K key, A ball, B box, G goal; D closed door, d open door, L locked door; r red, g green, b blue, p purple, y yellow, x grey).
+- `OBJECTS`, `COLORS`, `STATES` (open 0, closed 1, locked 2): the code tables. `ACTIONS`: the action names.
+- `step(*actions)`: runs actions in order and returns `Step(ran, done, success, steps_left)`; it stops early when the episode ends. Pass several actions in one call, e.g. `step("left", "forward", "forward")` or `step(*plan)`.
+  - `left` / `right`: turn 90 degrees in place. `forward`: move one cell ahead (nothing happens if the cell is a wall, a closed door or an object).
+  - `pickup`: pick up the object in front of you (you can carry one). `drop`: put it down in front of you (the cell must be empty).
+  - `toggle`: open or close the door in front of you; a locked door opens only while you carry the key of its color.
+  - `done`: declare that you are finished (only needed for missions that ask you to stop somewhere).
+  - "go to X" missions succeed when you face X from the cell next to it; "pick up X" when you pick it up; "open X" when it opens; "put X next to Y" when you drop X on a cell adjacent to Y.
+- `done`, `success`, `steps_left`: the episode state. `observe()` fetches the observation again.
+
+The game has no other information for you: no coordinates in the partial view, so keep your own map and position (count your moves and turns).
+
+Work in code, not in your head. Do not plan routes mentally and then type out action lists. In your first calls, write a small toolkit: track your position and heading, merge each observation into a map of the cells you have seen, find a shortest path with breadth-first search, and turn a path into actions (including the turns and the final turn to face a target). Then let it produce the actions, e.g. `step(*route_to_face(target))`, and explore unseen areas the same way. Each call should advance the game by many steps; you have a limited number of shell calls and game steps.
+
+When `done` is True, the episode is over. Then stop calling tools and reply with one line saying what you did.
