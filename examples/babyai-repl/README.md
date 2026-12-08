@@ -32,6 +32,17 @@ Held-out levels (no training traces from these generators):
 - The gain transfers to new level generators: PutNextS6N3 (a larger PutNextLocal) goes from 3 to 33 without a single PutNextS6N3 trace. It does not reach levels that need a long chain (BlockedUnlockPickup).
 - The student stays far from the teacher. One training seed; `UnlockPickup`, `KeyCorridorS3R3` and `Synth` have traces but were not evaluated.
 
+## Artifacts and demo
+
+| | |
+| --- | --- |
+| Replay demo (PutNextS6N3, all three models on the same 100 layouts) | [agent-distillation-hf/babyai-repl-replay](https://huggingface.co/spaces/agent-distillation-hf/babyai-repl-replay) (static Space; sources in [`spaces/babyai-replay`](../../spaces/babyai-replay/README.md)) |
+| Student adapter | [agent-distillation-hf/qwen35-4b-think-babyai-repl-glm-53-flash-pi-160-lora](https://huggingface.co/agent-distillation-hf/qwen35-4b-think-babyai-repl-glm-53-flash-pi-160-lora) |
+| Teacher traces (1,400 train episodes) | [agent-distillation-hf/babyai-repl-glm-53-flash-traces](https://huggingface.co/datasets/agent-distillation-hf/babyai-repl-glm-53-flash-traces) |
+| Evaluation episodes (base, student, teacher; 8 levels x 100) | [agent-distillation-hf/babyai-repl-evals](https://huggingface.co/datasets/agent-distillation-hf/babyai-repl-evals) |
+
+Some episodes inspect the machine instead of the game (process lists, files outside the workspace), mostly after the game has ended. In the published datasets the output of every such command is replaced by a placeholder and host paths are masked; commands, reasoning and scores are as recorded, and `select_traces.py` on the published traces gives the same 674 traces and supervised tokens.
+
 ## The task
 
 - **Rows.** A row is a level and an index (`PickupLoc-full-test-0007`); the game seed is `H(salt, level, split, index)`. `salt.txt` is the salt of the published traces and evaluations, so the same row is the same game. It was private while those runs were made. For a new benchmark, point `BABYAI_SALT_FILE` at a file only the stage can read.
@@ -115,7 +126,7 @@ The teacher's column comes from the traces stage on `--split test` with the same
 python examples/babyai-repl/mcnemar.py runs/eval-base/episodes/base/test.jsonl runs/eval/episodes/adapter/test.jsonl base sft
 ```
 
-These are the stage commands the published runs used (with local output directories and no Hub upload); the example has no `run.toml` yet.
+These are the stage commands the published runs used (with local output directories; the datasets were uploaded afterwards, see above). The example has no `run.toml` yet.
 
 ## Files
 
