@@ -851,7 +851,7 @@ direction: one LoRA per harness on a shared base, served by name rather than mer
 
 ## 13. Testing and CI
 
-- **CI (GitHub Actions on the private repo):** `ruff` plus `pytest`. No GPU, no Hub writes, no network.
+- **CI (GitHub Actions):** `ruff` plus `pytest`. No GPU, no Hub writes, no network.
 - **Unit tests:**
   - rubric injection and combinators;
   - tool-kind normalization;
