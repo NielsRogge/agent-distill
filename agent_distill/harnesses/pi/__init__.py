@@ -487,15 +487,42 @@ class Runner:
 
 
 class Pi:
-    def __init__(self, profile: HarnessProfile) -> None:
+    def __init__(self, profile: HarnessProfile, *, isolate_episodes: bool = True) -> None:
+        """`isolate_episodes` is accepted so a caller can ask any adapter for it: Pi always runs every episode as its
+        own process, workspace and (as root) UID."""
         if profile.name != "pi":
             raise ValueError(f"the Pi adapter cannot run {profile.id}")
+        if not isolate_episodes:
+            raise ValueError("Pi always isolates episodes")
         self.profile = profile
         self.name = profile.name
         self.version = profile.version
+        self.isolate_episodes = True
 
     def install(self, cache: Path) -> Path:
         return install(self.profile, cache)[1]
+
+    def check_isolation(self, cache: Path) -> str:
+        """Raise unless an agent can run the pinned Pi as its own user; return how agents run."""
+        node, cli = install(self.profile, cache)
+        isolation.preflight()
+        if not isolation.enabled():
+            return f"{isolation.mode()}; own process and workspace per episode"
+        isolation.grant_read([node.parent.parent, cli_root(cli), *task_tool_paths()])
+        home = Path(tempfile.mkdtemp(prefix="agent-distill-pi-check-"))
+        try:
+            with isolation.agent_user() as uid:
+                assert uid is not None
+                isolation.give(home, uid)
+                env = {k: v for k, v in pi_base_env().items() if not k.startswith("XDG_")}
+                done = subprocess.run([str(node), str(cli), "--version"], user=uid, group=uid, extra_groups=[],
+                                      cwd=home, env={**env, "HOME": str(home)}, capture_output=True, text=True,
+                                      timeout=60)  # fmt: skip
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+        if done.stdout.strip() != self.version:
+            raise RuntimeError(f"an agent UID cannot run {cli}: {(done.stderr or done.stdout)[-300:]}")
+        return "own-uid; own process and workspace per episode"
 
     @asynccontextmanager
     async def session(

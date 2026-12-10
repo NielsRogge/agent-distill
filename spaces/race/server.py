@@ -37,6 +37,7 @@ async def config(_: Request) -> Response:
             "split": race.split, "dataset": race.task().dataset.repo,
             "limits": {"timeout": race.limits().timeout, "max_tool_calls": race.limits().max_tool_calls},
             "replay": (STATIC / "replays" / f"{race.id}.json").exists(),
+            "typed": race.typed, "description": race.description,
         })  # fmt: skip
     e = cfg.endpoint
     endpoint = {"name": f"{e.namespace}/{e.name}", "gpu": e.instance_type, "price_per_hour": e.price_per_hour,
@@ -116,6 +117,8 @@ async def race(request: Request) -> Response:
             return JSONResponse({"error": "unknown question"}, status_code=404)
         question = race_cfg.task().render_prompt({k: v for k, v in row.items() if k != "_id"})
     elif typed:
+        if not race_cfg.typed:
+            return JSONResponse({"error": "This race takes only its dataset's questions."}, status_code=400)
         if len(typed) > MAX_QUESTION_CHARS:
             return JSONResponse({"error": f"Questions are limited to {MAX_QUESTION_CHARS} characters."},
                                 status_code=400)  # fmt: skip

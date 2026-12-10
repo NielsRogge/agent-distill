@@ -7,13 +7,14 @@
 #   uv run spaces/race/deploy.py space --dry-run       # the Space bundle
 
 title = "Same question, two agents"
-lede = """A 4B student distilled from GLM-5.3's Pi traces (cross-format SFT, recipe (a): thinking on at inference) races \
-its teacher on a Hugging Face Hub question. Both run in the same pinned Pi harness, with the same prompt, tools and \
-limits; when both finish, the task's deterministic rubrics grade them."""
+lede = """A 4B student races its GLM-5.3 teacher on the same question. Both run in the same pinned harness, with the \
+same prompt, tools and limits as in their published evaluations; when both finish, the task's deterministic rubrics \
+grade them."""
 space = "agent-distillation-hf/agent-distill-race"  # public (made public 2026-12-10, moved from nielsr; AGENTS.md)
 
 # The student's managed Inference Endpoint: the student profile's base model, served by vLLM with the profile's
-# [serve] settings and every race's adapter as a named LoRA (the race id). Scales to zero.
+# [serve] settings and every race's adapter as a named LoRA (the race id; `--max-loras` is the number of races).
+# Scales to zero. A new race's adapter is served only after `deploy.py endpoint --update`.
 [endpoint]
 name = "qwen35-4b-think-hub-qa-race"
 namespace = "huggingface"
@@ -43,6 +44,7 @@ student_label = "Qwen3.5-4B · grounded mixed recipe (a), 27B open-ended traces"
 split = "test"
 limit = 377  # all test rows (the best CLI student, #44: 96.8% factual, 78.7% on 204 open-ended questions)
 tools_note = "bash + the pinned hf CLI and its hf-cli skill"
+description = "Distilled from GLM-5.3's Pi traces (cross-format SFT, recipe (a): thinking on at inference)."
 # Open-ended questions the student passed on both attempts (600 s, 20 calls) of its published open-ended evaluation,
 # agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-judged-repeated-pi-160-eval, each within
 # this race's limits there (at most 7 tool calls and 195 s). Same system and user prompt as the CLI task.
@@ -68,3 +70,18 @@ student_label = "Qwen3.5-4B · recipe (a)"
 split = "test"
 limit = 377
 tools_note = "three anonymous HF MCP tools (hub_repo_search, hub_repo_details, hf_fs)"
+description = "Distilled from GLM-5.3's Pi traces (cross-format SFT, recipe (a): thinking on at inference)."
+
+[[races]]
+id = "url"
+name = "Paper URLs"
+run = "../../examples/paper-urls/run-race.toml"
+adapter = "agent-distillation-hf/qwen35-4b-think-grpo-base-calls-paper-urls-v2-opencode-124-grpo-lora"
+student_label = "Qwen3.5-4B · GRPO from base-think, call economy w = 0.40"
+split = "test_hard"
+limit = 175  # all of test_hard: 85.9% field accuracy for the student, 74.7% for the teacher (examples/paper-urls/README.md)
+tools_note = "OpenCode's bash, webfetch, read, grep and glob"
+typed = false  # the prompt renders a paper's id, title and abstract: there is no row for a free-text question
+label_field = "title"
+description = """Find an arXiv paper's official GitHub repository and project page. The student was trained with GRPO \
+alone from the untrained thinking Qwen3.5-4B, with a train-only call-economy reward term (no SFT on teacher traces)."""

@@ -51,6 +51,13 @@ class Race:
     tools_note: str = ""
     # The row column a typed question goes into (the task's prompt renders the row); typed questions are not graded.
     question_field: str = "question"
+    # Whether visitors may type their own question: off for tasks whose prompt renders a structured row (a paper's
+    # id, title and abstract), where a free-text question has no row to go into.
+    typed: bool = True
+    # The row column the question picker shows (default: the whole rendered prompt).
+    label_field: str = ""
+    # One sentence on who races whom, shown under the race's tab.
+    description: str = ""
     # Open-ended questions offered next to the test split: raced like typed questions (they need the offline judge, so
     # the Space does not grade them), each {id, question, note} with the id of its row in the open-ended dataset.
     open_ended: list[dict[str, str]] = field(default_factory=list)

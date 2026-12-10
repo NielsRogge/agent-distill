@@ -4,8 +4,8 @@ The token is read and the file deleted before anything else runs. It then lives 
 library's key proxy reads it from `os.environ`, which is not what `/proc/<pid>/environ` shows: that is the
 environment this process was started with, and start.sh removed the token from it). This process is also made
 non-dumpable, so processes of the same user cannot read its memory or its `/proc` files either (agents normally run
-as their own UIDs; this covers a container where they cannot). Agents get a credential-free environment from the Pi
-adapter and reach the models only through the per-episode key proxy.
+as their own UIDs; this covers a container where they cannot). Agents get a credential-free environment from their
+harness adapter (Pi or OpenCode) and reach the models only through the per-episode key proxy.
 """
 
 from __future__ import annotations
