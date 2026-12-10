@@ -61,10 +61,21 @@ def _load_rows() -> None:
 threading.Thread(target=_load_rows, daemon=True).start()
 
 
+OPEN_ENDED_PREFIX = "open-ended:"
+
+
 def questions(race_id: str) -> list[dict[str, str]]:
     _rows_ready.wait(120)
-    return [{"id": row["_id"], "question": str(CONFIG.race(race_id).task().render_prompt(row))}
-            for row in _rows.get(race_id, [])]  # fmt: skip
+    race = CONFIG.race(race_id)
+    featured = [{"id": OPEN_ENDED_PREFIX + q["id"], "question": q["question"], "kind": "open-ended"}
+                for q in race.open_ended]  # fmt: skip
+    return featured + [{"id": row["_id"], "question": str(race.task().render_prompt(row)), "kind": "test"}
+                       for row in _rows.get(race_id, [])]  # fmt: skip
+
+
+def find_open_ended(race_id: str, question_id: str) -> dict[str, str] | None:
+    key = question_id.removeprefix(OPEN_ENDED_PREFIX)
+    return next((q for q in CONFIG.race(race_id).open_ended if q["id"] == key), None)
 
 
 def find_row(race_id: str, row_id: str) -> dict[str, Any] | None:
@@ -356,6 +367,7 @@ class Race:
     student: AgentRun = field(init=False)
     started: float = field(default_factory=time.monotonic)
     graded: bool = False
+    open_ended: dict[str, str] | None = None  # a featured open-ended question (raced, not graded here)
 
     def __post_init__(self) -> None:
         teacher = self.race.teacher()
@@ -378,6 +390,8 @@ class Race:
                 "question": self.question,
                 "row_id": (self.row or {}).get("_id"),
                 "graded": self.row is not None,
+                "open_ended": self.open_ended,
+                "open_ended_note": self.race.open_ended_note if self.open_ended else "",
                 "limits": {"timeout": limits.timeout, "max_tool_calls": limits.max_tool_calls},
             },
             **snaps,
@@ -390,8 +404,9 @@ class Race:
         limits = self.race.limits()
         row = self.row or {self.race.question_field: self.question}
         row = {k: v for k, v in row.items() if k != "_id"}
-        if self.row is None:  # a typed question has no dataset id
-            task = dataclasses.replace(task, row_id=lambda _row: "typed")
+        if self.row is None:  # a typed or open-ended question has no row of the race's dataset
+            label = "open-ended-" + self.open_ended["id"] if self.open_ended else "typed"
+            task = dataclasses.replace(task, row_id=lambda _row: label)
         self.student.status = "waking"
         try:
             if not await endpoint_ready() and not await wake_endpoint():

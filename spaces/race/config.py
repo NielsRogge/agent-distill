@@ -51,6 +51,10 @@ class Race:
     tools_note: str = ""
     # The row column a typed question goes into (the task's prompt renders the row); typed questions are not graded.
     question_field: str = "question"
+    # Open-ended questions offered next to the test split: raced like typed questions (they need the offline judge, so
+    # the Space does not grade them), each {id, question, note} with the id of its row in the open-ended dataset.
+    open_ended: list[dict[str, str]] = field(default_factory=list)
+    open_ended_note: str = ""
     # Loaded from the run config.
     config: RunConfig = field(init=False, repr=False)
 

@@ -104,8 +104,13 @@ async def race(request: Request) -> Response:
         race_cfg = core.CONFIG.race(race_id)
     except StopIteration:
         return JSONResponse({"error": "unknown race"}, status_code=404)
-    row = None
-    if row_id:
+    row, featured = None, None
+    if row_id.startswith(core.OPEN_ENDED_PREFIX):
+        featured = core.find_open_ended(race_id, row_id)
+        if featured is None:
+            return JSONResponse({"error": "unknown question"}, status_code=404)
+        question = featured["question"]
+    elif row_id:
         row = await asyncio.to_thread(core.find_row, race_id, row_id)
         if row is None:
             return JSONResponse({"error": "unknown question"}, status_code=404)
@@ -117,7 +122,8 @@ async def race(request: Request) -> Response:
         question = typed
     else:
         return JSONResponse({"error": "Pick a question or type one."}, status_code=400)
-    return StreamingResponse(race_events(core.Race(race_cfg, question, row)), media_type="text/event-stream",
+    events = race_events(core.Race(race_cfg, question, row, open_ended=featured))
+    return StreamingResponse(events, media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})  # fmt: skip
 
 

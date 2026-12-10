@@ -269,7 +269,7 @@ function renderOutcome(side, run, p) {
   else if (run.status === "waiting") text = "starting…";
   else if (run.status === "running") text = `running · ${run.elapsed.toFixed(1)} s`;
   else if (!run.answer) { cls += " bad"; text = `✕ no answer after ${calls(run.tool_calls)}`; }
-  else if (!p.race.graded) { cls += " ok"; text = `answered in ${calls(run.tool_calls)} · not graded (typed question)`; }
+  else if (!p.race.graded) { cls += " ok"; text = `answered in ${calls(run.tool_calls)} · not graded (${p.race.open_ended ? "open-ended" : "typed"} question)`; }
   else if (!g) { text = "answered · grading…"; }
   else if (g.passed === true) { cls += " ok"; text = `✓ correct in ${calls(run.tool_calls)}`; }
   else if (g.passed === false) { cls += " bad"; text = `✕ not passed in ${calls(run.tool_calls)}`; }
@@ -309,7 +309,7 @@ function caption(p) {
 
 function render(p) {
   const lim = p.race.limits;
-  $("task").innerHTML = `${esc(p.race.question)}<span class="src">${esc(p.race.name)} · ${esc(p.race.harness)} · ${lim.max_tool_calls} tool calls and ${lim.timeout} s per agent · ${p.race.graded ? `test question ${esc(p.race.row_id)}, graded by the task's rubrics` : "typed question, not graded"}</span>`;
+  $("task").innerHTML = `${esc(p.race.question)}<span class="src">${esc(p.race.name)} · ${esc(p.race.harness)} · ${lim.max_tool_calls} tool calls and ${lim.timeout} s per agent · ${p.race.graded ? `test question ${esc(p.race.row_id)}, graded by the task's rubrics` : p.race.open_ended ? `open-ended question ${esc(p.race.open_ended.id)}, not graded here: ${esc(p.race.open_ended_note)}` : "typed question, not graded"}</span>`;
   for (const side of ["teacher", "student"]) {
     const run = p[side];
     $("n-" + side).textContent = side === "student" ? `student · ${run.label}` : `teacher · ${run.label}`;
@@ -388,7 +388,11 @@ function selectRace(race) {
   fetch(`/api/questions?race=${encodeURIComponent(race.id)}`).then((r) => r.json()).then((qs) => {
     if (RACE.id !== race.id) return;
     QUESTIONS = qs;
-    sel.innerHTML = `<option value="">Pick a ${esc(race.split)} question (${qs.length})…</option>` + qs.map((q) => `<option value="${esc(q.id)}">${esc(q.question)}</option>`).join("");
+    const opt = (q) => `<option value="${esc(q.id)}">${esc(q.question)}</option>`;
+    const open = qs.filter((q) => q.kind === "open-ended"), test = qs.filter((q) => q.kind !== "open-ended");
+    sel.innerHTML = `<option value="">Pick a question (${qs.length})…</option>`
+      + (open.length ? `<optgroup label="Open-ended questions (${open.length}, not graded here)">${open.map(opt).join("")}</optgroup>` : "")
+      + `<optgroup label="${esc(race.split)} questions (${test.length}, graded)">${test.map(opt).join("")}</optgroup>`;
   }).catch(() => { sel.innerHTML = `<option value="">Questions unavailable: type one below</option>`; });
   loadRecorded(race);
 }

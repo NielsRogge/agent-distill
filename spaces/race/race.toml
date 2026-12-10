@@ -37,12 +37,27 @@ serve = { enforce_eager = false, vllm_extra_args = """--speculative-config '{"me
 [[races]]
 id = "cli"  # also the adapter's served name on the endpoint
 name = "hf CLI + skill"
-run = "../../examples/hf-hub-qa/run-think-mixed-grounded.toml"
-adapter = "agent-distillation-hf/cursor-qwen35-4b-think-cfx-a-mixed-grounded-hf-hub-qa-v2-pi-160-lora"
-student_label = "Qwen3.5-4B · grounded mixed recipe (a)"
+run = "../../examples/hf-hub-qa/run-think-mixed-grounded-27b.toml"
+adapter = "agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-v2-pi-160-lora"
+student_label = "Qwen3.5-4B · grounded mixed recipe (a), 27B open-ended traces"
 split = "test"
-limit = 377  # all test rows (97.1% factual, 70.6% open-ended judged)
+limit = 377  # all test rows (the best CLI student, #44: 96.8% factual, 78.7% on 204 open-ended questions)
 tools_note = "bash + the pinned hf CLI and its hf-cli skill"
+# Open-ended questions the student passed on both attempts (600 s, 20 calls) of its published open-ended evaluation,
+# agent-distillation-hf/qwen35-4b-think-cfx-a-mixed-grounded-27b-hf-hub-qa-judged-repeated-pi-160-eval, each within
+# this race's limits there (at most 7 tool calls and 195 s). Same system and user prompt as the CLI task.
+open_ended_note = "the student passed it on both attempts in its published open-ended evaluation (Gemini judge plus live Hub checks)"
+open_ended = [  # from agent-distillation-hf/hf-hub-questions (seed and test splits)
+  { id = "03d42f1aefd3", question = "Are there papers on Hugging Face about distilling large models into small agents?" },  # seed
+  { id = "bddc04ac81ee", question = "Find a Space that writes captions for images." },  # test
+  { id = "e40d5d449129", question = "Which mistralai models have the most likes?" },  # test
+  { id = "24caf12d0b63", question = "Which allenai datasets are the most downloaded?" },  # test
+  { id = "13a7caf8776a", question = "Name the 3 image segmentation models with the highest trending score today." },  # test
+  { id = "6d6f98676375", question = "Are there papers on byte-level or tokenizer-free language models?" },  # test
+  { id = "63b1e847a5a5", question = "Are there papers on watermarking LLM-generated text?" },  # test
+  { id = "c4520b06ecc0", question = "What papers explore self-play or self-improvement for language models?" },  # test
+  { id = "e147aad9201b", question = "Summarize arXiv paper 2106.09685 and name its first author." },  # test
+]
 
 [[races]]
 id = "mcp"

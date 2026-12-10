@@ -33,7 +33,10 @@ The first instance pits GLM-5.3 against Qwen3.5-4B recipe (a) (`qwen3.5-4b-think
 
 Questions are the races' test rows of `agent-distillation-hf/hf-hub-facts-v2` (the first 150 for the CLI, all 377 for MCP, as in
 the published evaluations), graded live with the deterministic rubrics (`fact_correct`, `grounded` and the gates).
-A typed question runs both agents in the same way, but no grade is shown, since there is no gold answer.
+A typed question runs both agents in the same way, but no grade is shown, since there is no gold answer. A race can also list
+`open_ended` questions (`{ id, question }`, ids of `agent-distillation-hf/hf-hub-questions` rows): the picker shows them
+first, and they run like typed questions, ungraded, because their grade needs the offline judge. The CLI race lists
+nine that its student passed on both attempts of its published open-ended evaluation.
 
 Each panel shows the wall time, the tool calls, the output tokens and the cost. For the student it also shows the
 thinking tokens, counted with the student's own tokenizer. Teacher cost uses the profile's prices; student cost is
