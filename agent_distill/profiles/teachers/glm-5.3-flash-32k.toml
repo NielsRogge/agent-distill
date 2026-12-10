@@ -1,0 +1,11 @@
+# GLM-5.3-Flash through HF Inference Providers, pinned to DeepInfra ($0.09 / $0.30 per 1M tokens on the router,
+# 2026-12-02; tools supported), with a 32k output-token limit per response. The teacher of examples/babyai-repl.
+name = "glm-5.3-flash-32k"
+model = "zai-org/GLM-5.3-Flash"
+provider = "deepinfra"
+context = 131072
+max_output_tokens = 32768
+
+[price]
+input = 0.09
+output = 0.30

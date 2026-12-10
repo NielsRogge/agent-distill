@@ -35,7 +35,8 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-UID_BASE = 61000
+# Two stages on one machine must not share agent UIDs (kill_user would kill the other's agents): give each its own base.
+UID_BASE = int(os.environ.get("AGENT_DISTILL_UID_BASE", "61000"))
 POOL_SIZE = 256
 SWITCH_ENV = "AGENT_DISTILL_AGENT_USERS"
 _lock = threading.Lock()

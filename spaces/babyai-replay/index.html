@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PutNextS6N3 Replays</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: a lab notebook for one gridworld level. Scoreboard strip, three boards on the same layout, then one
+   player's board beside its transcript. Grid colours follow BabyAI's own object colours. */
+:root {
+  --bg: #f6f7f5; --panel: #ffffff; --ink: #1d2327; --muted: #5d6870; --line: #dde2e0; --accent: #136f63;
+  --accent-soft: #dceee9; --good: #1f7a3a; --good-soft: #e1f2e5; --bad: #a3361f; --bad-soft: #f8e4de;
+  --warn: #8a6100; --warn-soft: #f6ecd2; --wall: #3b4449; --cell: #fbfbfa; --cellline: #e4e7e5; --agent: #111518;
+  --agent-edge: #ffffff; --code-bg: #f0f2f1; --clip: #8a6100;
+  --o-red: #d6402b; --o-green: #2f9e44; --o-blue: #2f6fd6; --o-purple: #7b3fc4; --o-yellow: #d9a400; --o-grey: #7d8589;
+  --f-display: "Space Grotesk", "IBM Plex Sans", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121618; --panel: #1a1f22; --ink: #e6ebe9; --muted: #9aa6ac; --line: #2c3438; --accent: #4cc2ad;
+  --accent-soft: #173832; --good: #6fd08a; --good-soft: #17301f; --bad: #f08a6f; --bad-soft: #3a211b;
+  --warn: #e8c062; --warn-soft: #3a3019; --wall: #4a555b; --cell: #20272a; --cellline: #2b3337; --agent: #f2f5f4;
+  --agent-edge: #121618; --code-bg: #151a1c; --clip: #e8c062; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121618; --panel: #1a1f22; --ink: #e6ebe9; --muted: #9aa6ac; --line: #2c3438; --accent: #4cc2ad;
+  --accent-soft: #173832; --good: #6fd08a; --good-soft: #17301f; --bad: #f08a6f; --bad-soft: #3a211b;
+  --warn: #e8c062; --warn-soft: #3a3019; --wall: #4a555b; --cell: #20272a; --cellline: #2b3337; --agent: #f2f5f4;
+  --agent-edge: #121618; --code-bg: #151a1c; --clip: #e8c062; color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.5 }
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 28px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 28px }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 600; text-wrap: balance; margin: 0 }
+h1 { font-size: clamp(1.6rem, 3.2vw, 2.2rem); letter-spacing: -0.01em }
+h2 { font-size: 1.15rem }
+.lede { color: var(--muted); max-width: 68ch; margin: 6px 0 0 }
+.eyebrow { font: 500 0.72rem/1 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent) }
+.mono { font-family: var(--f-mono) }
+.muted { color: var(--muted) }
+button, select, input { font: inherit; color: inherit }
+button { cursor: pointer }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+
+/* scoreboard */
+.score { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--line);
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
+.score > div { background: var(--panel); padding: 14px 16px; display: grid; gap: 2px; min-width: 0 }
+.score .num { font: 600 1.9rem/1.1 var(--f-display); font-variant-numeric: tabular-nums }
+.score .who { font-weight: 600 }
+.score .what { color: var(--muted); font-size: 0.85rem }
+.bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 6px }
+.bar > i { display: block; height: 100%; background: var(--accent) }
+
+/* controls */
+.controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel) }
+.seg button { border: 0; background: transparent; padding: 7px 12px; font-size: 0.88rem }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600 }
+.seg button + button { border-left: 1px solid var(--line) }
+select { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; max-width: 100% }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 12px }
+.btn.primary { background: var(--accent); color: var(--panel); border-color: var(--accent); font-weight: 600 }
+.mission { font: 600 1.05rem/1.3 var(--f-display) }
+.mission .tgt1 { text-decoration: underline 2px dashed var(--accent); text-underline-offset: 4px }
+.mission .tgt2 { text-decoration: underline 2px dotted var(--accent); text-underline-offset: 4px }
+
+/* compare */
+.compare { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px }
+.mini { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid;
+  gap: 8px; min-width: 0; text-align: left }
+.mini.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
+.mini canvas { width: 100%; height: auto; display: block; border-radius: 4px }
+.mini .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline }
+.mini .name { font-weight: 600; font-size: 0.9rem }
+.chip { display: inline-block; font: 500 0.75rem/1.2 var(--f-mono); padding: 3px 7px; border-radius: 999px;
+  white-space: nowrap }
+.chip.good { background: var(--good-soft); color: var(--good) }
+.chip.bad { background: var(--bad-soft); color: var(--bad) }
+.chip.neutral { background: var(--code-bg); color: var(--muted) }
+.mini .meta { font: 0.78rem/1.3 var(--f-mono); color: var(--muted); font-variant-numeric: tabular-nums }
+
+/* detail */
+.detail { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; align-items: start }
+.boardcol { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); display: grid; gap: 10px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0 }
+#board { width: 100%; height: auto; display: block; border-radius: 6px }
+.player { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.player input[type=range] { flex: 1 1 160px; accent-color: var(--accent) }
+.stat { display: flex; justify-content: space-between; gap: 10px; font: 0.85rem/1.4 var(--f-mono); color: var(--muted);
+  font-variant-numeric: tabular-nums; flex-wrap: wrap }
+.stat b { color: var(--ink); font-weight: 500 }
+.lastact { font: 500 0.85rem var(--f-mono) }
+.transcript { display: grid; gap: 12px; min-width: 0 }
+.note { font-size: 0.85rem; color: var(--muted); background: var(--panel); border: 1px dashed var(--line);
+  border-radius: 8px; padding: 10px 12px }
+.turn { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid;
+  gap: 8px; min-width: 0 }
+.turn.here { border-color: var(--accent) }
+.turn header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap }
+.turn header h3 { font-size: 0.95rem }
+.seek { border: 1px solid var(--accent); color: var(--accent); background: var(--accent-soft); border-radius: 999px;
+  font: 500 0.75rem/1 var(--f-mono); padding: 5px 9px }
+.seek.likely { border-style: dashed; background: transparent }
+.unpinned { font: 0.75rem var(--f-mono); color: var(--muted) }
+details { min-width: 0 }
+details > summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; list-style-position: outside }
+details > summary .peek { color: var(--ink); font-style: italic }
+.think { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.88rem; color: var(--ink); margin: 6px 0 0;
+  padding-left: 10px; border-left: 2px solid var(--line) }
+pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 10px; overflow-x: auto; font: 0.8rem/1.45 var(--f-mono);
+  max-height: 420px; overflow-y: auto; white-space: pre }
+.label { font: 500 0.7rem/1 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted) }
+.say { font-size: 0.9rem }
+.clip { display: block; color: var(--clip); font: italic 0.78rem var(--f-mono); padding: 4px 0 }
+.after { text-align: center; font-size: 0.85rem; color: var(--muted); padding: 8px }
+.sys pre { max-height: 360px; white-space: pre-wrap }
+footer { color: var(--muted); font-size: 0.82rem; max-width: 80ch }
+@media (max-width: 900px) {
+  .detail { grid-template-columns: minmax(0, 1fr) }
+  .boardcol { position: static }
+}
+@media (max-width: 560px) {
+  .compare { grid-template-columns: minmax(0, 1fr) }
+  .score .num { font-size: 1.5rem }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">BabyAI in a Python REPL · held-out level</div>
+    <h1>PutNextS6N3: teacher vs distilled 4B vs base</h1>
+    <p class="lede">Each model plays the game by writing Python against the game's API (<span class="mono">obs</span>,
+      <span class="mono">step()</span>) in a persistent shell. PutNextS6N3 was never in the student's training data.
+      These are recorded first attempts on the same 100 test layouts, with full view, 40 shell calls and 1,200 s per
+      episode. Recorded, not live.</p>
+  </header>
+
+  <section class="score" id="score" aria-label="Solved on 100 test layouts"></section>
+
+  <section class="controls" aria-label="Choose a layout">
+    <div class="seg" id="filters" role="group" aria-label="Filter layouts"></div>
+    <select id="rowsel" aria-label="Layout"></select>
+    <button class="btn" id="prevrow" type="button">Previous</button>
+    <button class="btn" id="nextrow" type="button">Next</button>
+  </section>
+
+  <section style="display:grid;gap:12px">
+    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:end">
+      <div>
+        <div class="label">Mission</div>
+        <div class="mission" id="mission"></div>
+      </div>
+      <button class="btn primary" id="playall" type="button">Play all three</button>
+    </div>
+    <div class="compare" id="compare"></div>
+  </section>
+
+  <section class="detail">
+    <div class="boardcol">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+        <h2 id="dname"></h2><span id="doutcome"></span>
+      </div>
+      <canvas id="board" width="560" height="320" role="img" aria-label="Game board"></canvas>
+      <div class="player">
+        <button class="btn" id="back" type="button" aria-label="Previous step">◀</button>
+        <button class="btn primary" id="play" type="button">Play</button>
+        <button class="btn" id="fwd" type="button" aria-label="Next step">▶</button>
+        <input type="range" id="scrub" min="0" max="0" value="0" aria-label="Game step">
+      </div>
+      <div class="stat"><span>step <b id="stepno">0</b> / <b id="steptot">0</b> · cap <b id="cap">0</b></span>
+        <span>carrying <b id="carry">nothing</b></span></div>
+      <div class="stat"><span>last action <b class="lastact" id="lastact">-</b></span>
+        <span>shell calls <b id="ncalls">0</b></span></div>
+    </div>
+    <div class="transcript">
+      <div class="note">The board is re-simulated exactly from the game's action log. Which shell call made which moves
+        is read from what that call printed. A solid <span class="seek" style="padding:2px 6px">step</span> badge is pinned
+        by the position the call printed; a dashed <span class="seek likely" style="padding:2px 6px">≈ step</span> badge is
+        inferred from a printed action list or step counter and may be one call early. Click either to see it on the
+        board; calls without a badge could not be placed. Long thinking and outputs are clipped by this page,
+        and each clip is marked.</div>
+      <div id="turns" class="transcript"></div>
+    </div>
+  </section>
+
+  <details class="sys">
+    <summary>System prompt the models got (same for all three)</summary>
+    <pre id="system"></pre>
+  </details>
+
+  <footer>
+    Teacher: GLM-5.3-Flash through the Hugging Face router, 32k output tokens. Student: Qwen3.5-4B with a LoRA adapter
+    trained on 674 teacher traces from seven other full-view levels, on the teacher's actions only (the teacher's
+    thinking is left out; empty think block, KL replay). One training run. Thinking is on at inference for every model.
+    Replays stop when the game ends, and the output of commands that inspect the machine instead of the game is
+    replaced.
+    <br><br>
+    <a href="https://github.com/NielsRogge/agent-distill">agent-distill</a> ·
+    <a href="https://huggingface.co/agent-distillation-hf/qwen35-4b-think-babyai-repl-glm-53-flash-pi-160-lora">student adapter</a> ·
+    <a href="https://huggingface.co/datasets/agent-distillation-hf/babyai-repl-evals">all evaluation episodes</a> ·
+    <a href="https://huggingface.co/datasets/agent-distillation-hf/babyai-repl-glm-53-flash-traces">teacher traces</a>
+  </footer>
+</div>
+
+<script>
+"use strict";
+const MODELS = [
+  { key: "teacher", name: "Teacher", what: "GLM-5.3-Flash" },
+  { key: "A", name: "Student", what: "Qwen3.5-4B, actions-only SFT" },
+  { key: "base", name: "Base", what: "Qwen3.5-4B, untrained" },
+];
+const COLORS = ["red", "green", "blue", "purple", "yellow", "grey"];
+const OBJ = { 1: "empty", 2: "wall", 3: "floor", 4: "door", 5: "key", 6: "ball", 7: "box", 8: "goal", 9: "lava" };
+const DIRV = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+let INDEX = null, ROW = null, ROWS = [], FILTER = "A-not-base", MODEL = "A";
+const cache = new Map();
+let detailK = 0, detailTimer = null, allTimer = null;
+let frames = {};      // model -> array of {grid, pos, dir, carry, a}
+let targets = [];     // [[r,c], ...] mission objects in the starting layout
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+
+/* ---------- data ---------- */
+async function loadIndex() {
+  const r = await fetch("data/index.json");
+  if (!r.ok) throw new Error("index.json: " + r.status);
+  INDEX = await r.json();
+}
+async function loadRow(id) {
+  if (cache.has(id)) return cache.get(id);
+  const r = await fetch("data/rows/" + id + ".json");
+  if (!r.ok) throw new Error(id + ": " + r.status);
+  const row = await r.json();
+  cache.set(id, row);
+  return row;
+}
+function buildFrames(row, ep) {
+  const grid = row.grid0.map((line) => line.map((c) => c.slice()));
+  const out = [{ grid: grid.map((l) => l.slice()), pos: row.start.pos, dir: row.start.dir, carry: row.start.carry, a: null }];
+  for (const s of ep.steps) {
+    for (const [y, x, o, c, st] of s.ch) grid[y][x] = [o, c, st];
+    out.push({ grid: grid.map((l) => l.slice()), pos: s.pos, dir: s.dir, carry: s.carry, a: s.a });
+  }
+  return out;
+}
+function findTargets(row) {
+  const m = row.mission.match(/put the (\w+) (\w+) next to the (\w+) (\w+)/);
+  if (!m) return [];
+  const want = [[m[2], m[1]], [m[4], m[3]]];
+  return want.map(([type, color]) => {
+    const hits = [];
+    row.grid0.forEach((line, y) => line.forEach(([o, c], x) => { if (OBJ[o] === type && COLORS[c] === color) hits.push([y, x]); }));
+    return hits;
+  });
+}
+
+/* ---------- drawing ---------- */
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h) { this.rect(x, y, w, h); };
+}
+function drawObj(ctx, kind, color, state, x, y, s) {
+  const col = css("--o-" + color) || "#888";
+  const cx = x + s / 2, cy = y + s / 2;
+  ctx.lineWidth = Math.max(1.5, s * 0.07);
+  if (kind === "ball") {
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, cy, s * 0.3, 0, Math.PI * 2); ctx.fill();
+  } else if (kind === "box") {
+    ctx.strokeStyle = col; ctx.fillStyle = col + "33";
+    ctx.beginPath(); ctx.roundRect(x + s * 0.18, y + s * 0.18, s * 0.64, s * 0.64, s * 0.06); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + s * 0.18, cy); ctx.lineTo(x + s * 0.82, cy); ctx.stroke();
+  } else if (kind === "key") {
+    ctx.strokeStyle = col; ctx.fillStyle = col;
+    ctx.beginPath(); ctx.arc(x + s * 0.33, cy, s * 0.14, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillRect(x + s * 0.45, cy - s * 0.045, s * 0.37, s * 0.09);
+    ctx.fillRect(x + s * 0.66, cy, s * 0.07, s * 0.15); ctx.fillRect(x + s * 0.76, cy, s * 0.06, s * 0.11);
+  } else if (kind === "door") {
+    ctx.strokeStyle = col; ctx.fillStyle = col + (state === 0 ? "00" : "55");
+    ctx.beginPath(); ctx.rect(x + s * 0.08, y + s * 0.08, s * 0.84, s * 0.84); ctx.fill(); ctx.stroke();
+    if (state === 2) { ctx.fillStyle = col; ctx.fillRect(cx - s * 0.04, cy - s * 0.12, s * 0.08, s * 0.24); }
+  } else if (kind === "goal") {
+    ctx.fillStyle = col; ctx.fillRect(x + s * 0.1, y + s * 0.1, s * 0.8, s * 0.8);
+  }
+}
+function draw(canvas, f, opts = {}) {
+  const rows = f.grid.length, cols = f.grid[0].length;
+  const cssW = canvas.clientWidth || canvas.width;
+  const dpr = window.devicePixelRatio || 1;
+  const s = cssW / cols;
+  const W = Math.round(cssW * dpr), H = Math.round(s * rows * dpr);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, s * rows);
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const [o, c, st] = f.grid[y][x];
+    const px = x * s, py = y * s;
+    if (OBJ[o] === "wall") { ctx.fillStyle = css("--wall"); ctx.fillRect(px, py, s + 0.5, s + 0.5); continue; }
+    ctx.fillStyle = css("--cell"); ctx.fillRect(px, py, s, s);
+    ctx.strokeStyle = css("--cellline"); ctx.lineWidth = 1; ctx.strokeRect(px + 0.5, py + 0.5, s - 1, s - 1);
+    if (OBJ[o] && OBJ[o] !== "empty" && OBJ[o] !== "floor") drawObj(ctx, OBJ[o], COLORS[c], st, px, py, s);
+  }
+  if (opts.targets) {
+    ctx.strokeStyle = css("--accent"); ctx.lineWidth = Math.max(1.5, s * 0.05);
+    opts.targets.forEach((hits, i) => {
+      ctx.setLineDash(i === 0 ? [s * 0.12, s * 0.08] : [s * 0.03, s * 0.07]);
+      for (const [y, x] of hits) { ctx.beginPath(); ctx.roundRect(x * s + 2, y * s + 2, s - 4, s - 4, s * 0.12); ctx.stroke(); }
+    });
+    ctx.setLineDash([]);
+  }
+  // agent
+  const [ar, ac] = f.pos, cx = ac * s + s / 2, cy = ar * s + s / 2, [dy, dx] = DIRV[f.dir];
+  const px = -dy, py = dx;
+  ctx.beginPath();
+  ctx.moveTo(cx + dx * s * 0.36, cy + dy * s * 0.36);
+  ctx.lineTo(cx - dx * s * 0.28 + px * s * 0.26, cy - dy * s * 0.28 + py * s * 0.26);
+  ctx.lineTo(cx - dx * s * 0.28 - px * s * 0.26, cy - dy * s * 0.28 - py * s * 0.26);
+  ctx.closePath();
+  ctx.fillStyle = css("--agent"); ctx.strokeStyle = css("--agent-edge"); ctx.lineWidth = Math.max(1, s * 0.04);
+  ctx.fill(); ctx.stroke();
+  if (f.carry) { // carried object, small, behind the agent
+    const col = css("--o-" + f.carry[1]);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx - dx * s * 0.05, cy - dy * s * 0.05, s * 0.1, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+/* ---------- score + rows ---------- */
+function renderScore() {
+  const box = $("score"); box.replaceChildren();
+  for (const m of MODELS) {
+    const n = INDEX.rows.filter((r) => r.solved[m.key]).length;
+    const bar = el("div", { class: "bar" }, el("i"));
+    bar.firstChild.style.width = n + "%";
+    box.append(el("div", {}, el("span", { class: "who", text: m.name }), el("span", { class: "what", text: m.what }),
+      el("span", { class: "num", text: n + "/100" }), bar));
+  }
+}
+const FILTERS = [
+  { key: "A-not-base", label: "Student solves, base fails", f: (r) => r.solved.A && !r.solved.base },
+  { key: "students-fail", label: "Only the teacher", f: (r) => r.solved.teacher && !r.solved.A && !r.solved.base },
+  { key: "all", label: "All 100", f: () => true },
+];
+function renderFilters() {
+  const box = $("filters"); box.replaceChildren();
+  for (const f of FILTERS) {
+    const n = INDEX.rows.filter(f.f).length;
+    const b = el("button", { type: "button", "aria-pressed": String(f.key === FILTER), text: `${f.label} (${n})` });
+    b.addEventListener("click", () => { FILTER = f.key; renderFilters(); renderRowSelect(true); });
+    box.append(b);
+  }
+}
+function renderRowSelect(jump) {
+  const f = FILTERS.find((x) => x.key === FILTER);
+  ROWS = INDEX.rows.filter(f.f);
+  const sel = $("rowsel"); sel.replaceChildren();
+  for (const r of ROWS) {
+    const marks = MODELS.map((m) => (r.solved[m.key] ? "✓" : "·")).join("");
+    sel.append(el("option", { value: r.row, text: `${r.row.replace("PutNextS6N3-full-test-", "layout ")} · ${marks} · ${r.mission}` }));
+  }
+  if (jump && ROWS.length) selectRow(ROWS[0].row);
+  else if (ROW) sel.value = ROW.row;
+}
+
+/* ---------- compare ---------- */
+function outcomeChip(ep) {
+  return el("span", { class: "chip " + (ep.solved ? "good" : "bad"), text: ep.solved ? "solved" : ep.outcome });
+}
+function renderCompare() {
+  const box = $("compare"); box.replaceChildren();
+  for (const m of MODELS) {
+    const ep = ROW.models[m.key]; if (!ep) continue;
+    const c = el("canvas", { "aria-label": m.name + " board" });
+    const meta = el("div", { class: "meta", "data-meta": m.key });
+    const card = el("button", { type: "button", class: "mini" + (m.key === MODEL ? " sel" : ""), "data-key": m.key },
+      el("div", { class: "top" }, el("span", { class: "name", text: m.name }), outcomeChip(ep)), c, meta);
+    card.addEventListener("click", () => { MODEL = m.key; renderCompare(); renderDetail(); });
+    box.append(card);
+    c.dataset.key = m.key;
+  }
+  drawMinis(0);
+}
+function drawMinis(k) {
+  for (const c of $("compare").querySelectorAll("canvas")) {
+    const fr = frames[c.dataset.key]; const i = Math.min(k, fr.length - 1);
+    draw(c, fr[i], { targets });
+    const meta = $("compare").querySelector(`[data-meta="${c.dataset.key}"]`);
+    meta.textContent = `step ${i}/${fr.length - 1} · ${ROW.models[c.dataset.key].n_calls} calls`;
+  }
+}
+function playAll() {
+  if (allTimer) { clearInterval(allTimer); allTimer = null; $("playall").textContent = "Play all three"; return; }
+  const max = Math.max(...Object.values(frames).map((f) => f.length - 1));
+  let k = 0; $("playall").textContent = "Pause";
+  drawMinis(0);
+  allTimer = setInterval(() => {
+    k++; drawMinis(k);
+    if (k >= max) { clearInterval(allTimer); allTimer = null; $("playall").textContent = "Play all three"; }
+  }, 260);
+}
+
+/* ---------- detail ---------- */
+function setStep(k) {
+  const fr = frames[MODEL]; detailK = Math.max(0, Math.min(k, fr.length - 1));
+  const f = fr[detailK];
+  draw($("board"), f, { targets });
+  $("scrub").value = detailK; $("stepno").textContent = detailK;
+  $("carry").textContent = f.carry ? f.carry[1] + " " + f.carry[0] : "nothing";
+  $("lastact").textContent = f.a || "-";
+  for (const t of document.querySelectorAll(".turn")) {
+    t.classList.toggle("here", t.dataset.lo !== undefined && +t.dataset.lo < detailK && detailK <= +t.dataset.hi);
+  }
+}
+function textWithClips(text, cut, cls) {
+  const box = el("div", { class: cls });
+  const i = text.indexOf("\u0000");
+  if (i < 0) { box.textContent = text; return box; }
+  box.append(document.createTextNode(text.slice(0, i)),
+    el("span", { class: "clip", text: `[… ${cut.toLocaleString()} characters clipped by this page …]` }),
+    document.createTextNode(text.slice(i + 1)));
+  return box;
+}
+function preWithClips(text, cut) {
+  const pre = el("pre");
+  const i = text.indexOf("\u0000");
+  if (i < 0) { pre.textContent = text; return pre; }
+  pre.append(document.createTextNode(text.slice(0, i)),
+    el("span", { class: "clip", text: `[… ${cut.toLocaleString()} characters clipped by this page …]` }),
+    document.createTextNode(text.slice(i + 1)));
+  return pre;
+}
+function renderDetail() {
+  stopDetail();
+  const m = MODELS.find((x) => x.key === MODEL), ep = ROW.models[MODEL];
+  $("dname").textContent = `${m.name} · ${m.what}`;
+  $("doutcome").replaceChildren(outcomeChip(ep));
+  const fr = frames[MODEL];
+  $("scrub").max = fr.length - 1; $("steptot").textContent = fr.length - 1; $("cap").textContent = ROW.cap;
+  $("ncalls").textContent = ep.n_calls;
+  const box = $("turns"); box.replaceChildren();
+  let callNo = 0, lastPinned = 0;
+  ep.turns.forEach((t) => {
+    const card = el("article", { class: "turn" });
+    const head = el("header");
+    const calls = t.calls.length ? t.calls : [null];
+    const first = callNo + 1; callNo += t.calls.length;
+    head.append(el("h3", { text: t.calls.length ? (t.calls.length > 1 ? `Calls ${first}-${callNo}` : `Call ${first}`) : "Final reply" }));
+    const pinned = t.calls.filter((c) => c.n !== null);
+    if (pinned.length) {
+      const n = pinned[pinned.length - 1].n;
+      const allPinned = pinned.length === t.calls.length;
+      const sure = pinned.every((c) => /state|done/.test(c.how || ""));
+      const base = n === lastPinned ? `step ${n}` : (allPinned ? `steps ${lastPinned}→${n}` : `→ step ${n}`);
+      const label = sure ? base : "≈ " + base;
+      if (allPinned && n !== lastPinned) { card.dataset.lo = lastPinned; card.dataset.hi = n; }
+      const b = el("button", { type: "button", class: "seek" + (sure ? "" : " likely"), text: label,
+        title: sure ? "Pinned by the state this call printed. Show it on the board" : "Inferred from a printed action list or step counter; may be one call early. Show it on the board" });
+      b.addEventListener("click", () => setStep(n));
+      head.append(b); lastPinned = n;
+    } else if (t.calls.length) {
+      head.append(el("span", { class: "unpinned", text: "not pinned to a step" }));
+    }
+    card.append(head);
+    if (t.think) {
+      const d = el("details");
+      const peek = t.think.replace("\u0000", " … ").slice(0, 140).replace(/\s+/g, " ");
+      d.append(el("summary", {}, el("span", { text: `Thinking (${(t.think.length - (t.think_cut ? 1 : 0) + t.think_cut).toLocaleString()} chars): ` }),
+        el("span", { class: "peek", text: peek + (t.think.length > 140 ? "…" : "") })));
+      d.append(textWithClips(t.think, t.think_cut, "think"));
+      card.append(d);
+    }
+    if (t.text) card.append(el("div", { class: "say", text: t.text }));
+    for (const c of calls) {
+      if (!c) continue;
+      card.append(el("div", { class: "label", text: "code" }), preWithClips(c.code, c.code_cut));
+      const d = el("details");
+      const lines = c.out.split("\n").length;
+      if (lines <= 14) d.open = true;
+      d.append(el("summary", { text: `output (${lines} lines)` }), preWithClips(c.out, c.out_cut));
+      card.append(d);
+    }
+    box.append(card);
+  });
+  if (ep.after_game_over) {
+    box.append(el("div", { class: "after", text: `The game was over here. ${ep.after_game_over} more call${ep.after_game_over > 1 ? "s" : ""} followed and are hidden.` }));
+  }
+  setStep(0);
+}
+function stopDetail() { if (detailTimer) { clearInterval(detailTimer); detailTimer = null; } $("play").textContent = "Play"; }
+function playDetail() {
+  if (detailTimer) return stopDetail();
+  const fr = frames[MODEL]; if (detailK >= fr.length - 1) setStep(0);
+  $("play").textContent = "Pause";
+  detailTimer = setInterval(() => { if (detailK >= fr.length - 1) return stopDetail(); setStep(detailK + 1); }, 300);
+}
+
+/* ---------- row selection ---------- */
+async function selectRow(id) {
+  stopDetail(); if (allTimer) playAll();
+  const row = await loadRow(id);
+  ROW = row; $("rowsel").value = id;
+  try { if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id); } catch (e) { /* hash optional */ }
+  frames = {}; for (const m of MODELS) if (row.models[m.key]) frames[m.key] = buildFrames(row, row.models[m.key]);
+  targets = findTargets(row);
+  const mm = row.mission.match(/put the (\w+ \w+) next to the (\w+ \w+)/);
+  const mis = $("mission"); mis.replaceChildren();
+  if (mm) mis.append("put the ", el("span", { class: "tgt1", text: mm[1] }), " next to the ", el("span", { class: "tgt2", text: mm[2] }));
+  else mis.textContent = row.mission;
+  renderCompare(); renderDetail();
+}
+function stepRow(d) {
+  const i = ROWS.findIndex((r) => r.row === (ROW && ROW.row));
+  const j = (i + d + ROWS.length) % ROWS.length; if (ROWS.length) selectRow(ROWS[j].row);
+}
+
+/* ---------- boot ---------- */
+(async function boot() {
+  try {
+    await loadIndex();
+    $("system").textContent = INDEX.system;
+    renderScore(); renderFilters();
+    const fromHash = location.hash.slice(1);
+    const known = INDEX.rows.find((r) => r.row === fromHash);
+    if (known) { FILTER = "all"; renderFilters(); }
+    renderRowSelect(false);
+    const start = known ? known.row : ROWS[0].row;
+    await selectRow(start);
+  } catch (e) {
+    $("turns").replaceChildren(el("div", { class: "note", text: "Could not load the replay data (" + e.message + "). Reload the page to try again." }));
+  }
+  $("rowsel").addEventListener("change", (e) => selectRow(e.target.value));
+  $("prevrow").addEventListener("click", () => stepRow(-1));
+  $("nextrow").addEventListener("click", () => stepRow(1));
+  $("playall").addEventListener("click", playAll);
+  $("play").addEventListener("click", playDetail);
+  $("back").addEventListener("click", () => { stopDetail(); setStep(detailK - 1); });
+  $("fwd").addEventListener("click", () => { stopDetail(); setStep(detailK + 1); });
+  $("scrub").addEventListener("input", (e) => { stopDetail(); setStep(+e.target.value); });
+  window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (INDEX && INDEX.rows.find((r) => r.row === h) && (!ROW || ROW.row !== h)) selectRow(h); });
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { if (ROW) { drawMinis(0); setStep(detailK); } }, 120); });
+  new MutationObserver(() => { if (ROW) { drawMinis(0); setStep(detailK); } }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  mq.addEventListener && mq.addEventListener("change", () => { if (ROW) { drawMinis(0); setStep(detailK); } });
+})();
+</script>
+</body>
+</html>

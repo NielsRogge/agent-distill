@@ -158,6 +158,16 @@ async def run_episodes(
             await checkpoint.flush()
 
 
+async def collect_env(task: Task, row: dict) -> dict[str, Any] | None:
+    """The task's `collect(row)` (Task.collect), run off the event loop; None when the task has none."""
+    if getattr(task, "collect", None) is None:
+        return None
+    try:
+        return await asyncio.to_thread(task.collect, row)
+    except Exception as exc:  # recorded, and the task's rubrics make the episode unscorable
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 async def _run_once(
     harness: Any,
     task: Task,
@@ -237,11 +247,15 @@ async def _run_session(
                     try:
                         episode = await harness.run_episode(runner, task, row, endpoint, row_limits)
                     except HarnessError as exc:
+                        await collect_env(task, row)  # releases what the task's setup started
                         harness_broke(row_id, str(exc))
                         return
+                    env_state = await collect_env(task, row)
                     if failure := harness_failure(episode):
                         harness_broke(row_id, failure)
                         return
+                    if env_state is not None:
+                        episode.metadata["env"] = env_state
                     episode.metadata.update(plan.metadata)
                     episode.metadata["attempt"] = attempt
                     cut = cut_short(episode)
