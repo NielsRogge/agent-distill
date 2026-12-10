@@ -1,6 +1,6 @@
 # Race Space: a teacher and its distilled student, same question, same harness
 
-A private Hugging Face Space (modeled on url-extraction's `url-agent-race`) where a frontier teacher and the student
+A public Hugging Face Space ([agent-distillation-hf/agent-distill-race](https://huggingface.co/spaces/agent-distillation-hf/agent-distill-race)) (modeled on url-extraction's `url-agent-race`) where a frontier teacher and the student
 distilled from it answer the same question in the same pinned harness. Each agent gets a panel that streams its tool
 calls (and, collapsed, its reasoning) as they happen. When both have finished, the task's rubrics grade them, the same
 rubric set that accepts traces, rewards GRPO and scores evaluation. A replay button plays back a recorded race, so the
@@ -99,7 +99,7 @@ the token would still be protected by the list above.
 ```bash
 uv run spaces/race/deploy.py endpoint --dry-run   # the endpoint's vLLM args, from the student profile
 uv run spaces/race/deploy.py endpoint             # create it (--update to change an existing one)
-uv run spaces/race/deploy.py space                # upload the private Space (cpu-basic), set ENDPOINT_URL
+uv run spaces/race/deploy.py space                # upload the public Space (cpu-basic), set ENDPOINT_URL
 ```
 
 The bundle holds `spaces/race`, the `agent_distill` package, the races' task folders, `pyproject.toml` and `uv.lock`.
@@ -121,7 +121,7 @@ python spaces/race/record.py --url http://127.0.0.1:7860 --race mcp --row <quest
 
 This runs a race against a running server and writes `static/replays/<race>.json`, with frames thinned and long
 thoughts cut. `deploy.py space` uploads it with the bundle. Recordings are agent trajectories, so they live only in
-the private Space and stay out of git (`static/replays/.gitignore`). A deploy without local recordings leaves the
+the public Space and stay out of git (`static/replays/.gitignore`). A deploy without local recordings leaves the
 Space's existing ones in place.
 
 ## Local run
