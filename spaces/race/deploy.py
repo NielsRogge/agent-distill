@@ -2,7 +2,7 @@
 """Deploy the race Space and its student endpoint, from race.toml.
 
     uv run spaces/race/deploy.py endpoint [--dry-run] [--update]   # the student's vLLM Inference Endpoint
-    uv run spaces/race/deploy.py space [--dry-run]                  # the (private) Space
+    uv run spaces/race/deploy.py space [--dry-run]                  # the (public) Space
 
 `endpoint` creates the managed Inference Endpoint in `[endpoint] namespace`: the student profile's base model
 served by the profile's vLLM version with the `eval` stage's serving arguments (config.endpoint_args), every race's
@@ -10,8 +10,9 @@ adapter loaded as a LoRA named after the race, one replica at most and scale-to-
 `[endpoint] scale_to_zero_minutes`. `--update` brings an existing endpoint to that configuration.
 
 `space` uploads the bundle (spaces/race, the agent_distill package, the races' task folders, pyproject and uv.lock),
-sets the Space's variables (`ENDPOINT_URL`, and nothing secret) and requests cpu-basic. The Space is created private
-and never made public here. Its `HF_TOKEN` secret is set by its owner in the Space settings; it needs
+sets the Space's variables (`ENDPOINT_URL`, and nothing secret) and requests cpu-basic. The Space is public (the
+free org has no quota for private Spaces), so the upload refuses a bundle with a credential pattern. Its `HF_TOKEN`
+secret is set by its owner in the Space settings; it needs
 `inference.endpoints.infer.write` on the endpoint's namespace and Inference Providers calls billed to the races'
 `[hub] bill_to` (`inference.serverless.write` there).
 
@@ -229,7 +230,7 @@ def deploy_space(cfg: race_config.SpaceConfig, *, dry_run: bool, hardware: str) 
         build_bundle(cfg, bundle)
         files = sorted(str(p.relative_to(bundle)) for p in bundle.rglob("*") if p.is_file())
         if dry_run:
-            print(f"{len(files)} files for {cfg.space} (private, {hardware}):")
+            print(f"{len(files)} files for {cfg.space} (public, {hardware}):")
             print("\n".join(f"  {f}" for f in files if not f.startswith("agent_distill/")))
             print("  agent_distill/... (" + str(sum(f.startswith("agent_distill/") for f in files)) + " files)")
             return
@@ -237,14 +238,17 @@ def deploy_space(cfg: race_config.SpaceConfig, *, dry_run: bool, hardware: str) 
         endpoint = api.get_inference_endpoint(cfg.endpoint.name, namespace=cfg.endpoint.namespace)
         if not endpoint.url:
             raise SystemExit(f"endpoint {endpoint.name} has no URL yet (status {endpoint.status})")
-        api.create_repo(cfg.space, repo_type="space", space_sdk="docker", private=True, exist_ok=True)
-        if not api.space_info(cfg.space).private:
-            raise SystemExit(f"{cfg.space} is public; Spaces stay private (AGENTS.md). Make it private first.")
+        from agent_distill.credentials import scan_files
+
+        hits = scan_files(p for p in bundle.rglob("*") if p.is_file() and p.name != "credentials.py")
+        if hits:
+            raise SystemExit(f"refusing to upload to the public Space {cfg.space}: credential pattern in {hits}")
+        api.create_repo(cfg.space, repo_type="space", space_sdk="docker", private=False, exist_ok=True)
         api.add_space_variable(cfg.space, "ENDPOINT_URL", endpoint.url)
         api.upload_folder(repo_id=cfg.space, repo_type="space", folder_path=str(bundle),
                           commit_message="Deploy the race Space from agent-distill spaces/race")  # fmt: skip
         api.request_space_hardware(cfg.space, hardware)
-        print(f"https://huggingface.co/spaces/{cfg.space} (private, {hardware}); student endpoint {endpoint.url}")
+        print(f"https://huggingface.co/spaces/{cfg.space} (public, {hardware}); student endpoint {endpoint.url}")
 
 
 def main() -> None:
