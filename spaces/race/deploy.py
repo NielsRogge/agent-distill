@@ -160,7 +160,8 @@ minutes; the first race after that waits for a cold start). The teacher runs on 
 DOCKERFILE = """FROM python:3.12-slim-bookworm
 
 # Everything is installed as root and stays read-only to agents, so an agent can change neither the app nor the tools
-# of a later race. The app runs as root: the Pi adapter then gives every agent its own UID (agent isolation).
+# of a later race. The app runs as root: the harness adapters then give every agent its own UID (agent isolation):
+# Pi runs each episode as its own process, OpenCode 1.x as its own password-protected server.
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python \\
     XDG_CACHE_HOME=/opt/cache \\
     HF_HUB_DISABLE_UPDATE_CHECK=1 \\
@@ -178,16 +179,18 @@ RUN uv export --frozen --no-dev --no-emit-project --extra hub --extra space -o /
  && uv pip install --python /opt/app/bin/python --no-deps . -q
 COPY examples ./examples
 COPY spaces ./spaces
-# Each race's task setup (its `job_setup`: e.g. the pinned hf CLI) and the pinned harness, installed at build time.
+# Each race's task setup (its `job_setup`: e.g. the pinned hf CLI) and every race's pinned harness (Pi with its pinned
+# Node, OpenCode's release binary, both sha256-checked), installed at build time in /opt/cache/agent-distill. OpenCode's
+# shared cache (models catalog, plugins, ripgrep) is warmed here too, so races download nothing.
 ENV PATH=/opt/app/bin:$PATH
 RUN python spaces/race/setup.py > /tmp/setup.sh && bash -euo pipefail /tmp/setup.sh \\
  && python spaces/race/setup.py --install-harnesses \\
- && touch /opt/cache/agent-distill/.pi-install.lock && chmod 666 /opt/cache/agent-distill/.pi-install.lock \\
- && chmod -R a+rX /opt /app
+ && chmod -R a+rX,go-w /opt /app \\
+ && touch /opt/cache/agent-distill/.pi-install.lock && chmod 666 /opt/cache/agent-distill/.pi-install.lock
 
 # Runtime state (episodes, caches) lives under /tmp. No HF_HOME: agents inherit the app's environment, and one
 # pointing into the app's private home makes their `hf` CLI fail on its token file. Each agent gets its own HOME (and
-# so its own, empty Hugging Face cache) from the Pi adapter.
+# so its own, empty Hugging Face cache) from its harness adapter.
 ENV HOME=/tmp/home
 EXPOSE 7860
 WORKDIR /app/spaces/race

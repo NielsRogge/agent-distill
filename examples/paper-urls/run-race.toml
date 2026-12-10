@@ -1,0 +1,27 @@
+# The race Space's URL-extraction race (spaces/race/race.toml, race `url`): the GLM-5.3 teacher of
+# run-glm53-v2-teacher.toml (74.7% field accuracy on test_hard) against the best URL student, base-think + GRPO with
+# call economy w = 0.40 (run-qwen35-4b-think-grpo-base-calls.toml, 85.9%), under the conditions both were evaluated
+# in: dataset v2's test_hard split (175 papers), OpenCode 1.2.4 with the workdir guard, 180 s and 15 tool calls per
+# episode, graded by task_v2's deterministic rubrics in eval mode.
+#
+# The task is task_v2.py, the teacher's. The student trained on task_v2_calls_w40.py, whose call-economy term is
+# train-only: its prompts, answer schema, tools and eval-mode rubrics are task_v2's (tests/test_race_space.py checks
+# this). The Space only reads this file: it is not meant for `distill run` (the published evaluations are the two run
+# configs above), so it lists no stages.
+task = "task_v2.py"
+teacher = "glm-5.3"
+student = "qwen3.5-4b-think"  # the endpoint serves the adapter on Qwen/Qwen3.5-4B with this profile's [serve]
+harness = "opencode@1.2.4"
+name = "paper-urls-v2-race-glm-53-vs-qwen35-4b-think-grpo-base-calls-opencode-124"
+stages = []
+
+[hub]
+namespace = "agent-distillation-hf"
+bill_to = "huggingface"
+collection = "agent-distillation-hf/url-extraction-qwen35-6b0a9ecc13450a8df1855048"  # URL extraction · Qwen3.5 (family)
+
+[eval]
+splits = ["test_hard"]
+limit = 175
+timeout = 180
+max_tool_calls = 15

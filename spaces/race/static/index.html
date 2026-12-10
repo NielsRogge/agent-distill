@@ -182,7 +182,7 @@ footer code{font-family:var(--mono);font-size:.78rem}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const QUIET = new Set(["read", "ls", "find", "grep"]);
+const QUIET = new Set(["read", "ls", "find", "grep", "glob"]);
 let CFG = null, RACE = null, QUESTIONS = [];
 let frames = [], recorded = {}, source = null, replayTimer = null, running = false;
 
@@ -325,7 +325,7 @@ function busy(on) { running = on; $("go").disabled = on; $("shuffle").disabled =
 function resetRows() { for (const s of ["teacher", "student"]) { const b = $("r-" + s); b.dataset.n = ""; b.dataset.h = ""; } }
 
 function start() {
-  const typed = $("typed").value.trim(), row = $("question").value;
+  const typed = RACE.typed ? $("typed").value.trim() : "", row = $("question").value;
   if (!typed && !row) return;
   if (source) source.close();
   clearTimeout(replayTimer);
@@ -378,7 +378,9 @@ function loadRecorded(race) {
 function selectRace(race) {
   RACE = race;
   document.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === race.id)));
-  $("hint").innerHTML = `${esc(race.teacher)} (teacher) vs ${esc(race.student)} (<code>${esc(race.adapter)}</code>) in <code>${esc(race.harness)}</code> with ${esc(race.tools)}. Test questions come from <code>${esc(race.dataset)}</code> (${esc(race.split)} split).`;
+  $("hint").innerHTML = `${esc(race.teacher)} (teacher) vs ${esc(race.student)} (<code>${esc(race.adapter)}</code>) in <code>${esc(race.harness)}</code> with ${esc(race.tools)}. ${race.description ? esc(race.description) + " " : ""}Test questions come from <code>${esc(race.dataset)}</code> (${esc(race.split)} split).`;
+  $("typed").hidden = !race.typed;
+  $("typed").value = "";
   $("eyebrow").textContent = `${race.name} · ${race.harness}`;
   const sel = $("question");
   sel.innerHTML = `<option value="">Loading questions…</option>`;
@@ -393,7 +395,7 @@ function selectRace(race) {
     sel.innerHTML = `<option value="">Pick a question (${qs.length})…</option>`
       + (open.length ? `<optgroup label="Open-ended questions (${open.length}, not graded here)">${open.map(opt).join("")}</optgroup>` : "")
       + `<optgroup label="${esc(race.split)} questions (${test.length}, graded)">${test.map(opt).join("")}</optgroup>`;
-  }).catch(() => { sel.innerHTML = `<option value="">Questions unavailable: type one below</option>`; });
+  }).catch(() => { sel.innerHTML = `<option value="">Questions unavailable${race.typed ? ": type one below" : ""}</option>`; });
   loadRecorded(race);
 }
 
@@ -418,7 +420,7 @@ fetch("/api/config").then((r) => r.json()).then((cfg) => {
 fetch("/api/status").then((r) => r.json()).then((s) => {
   if (s.missing_commands && s.missing_commands.length) notice(`Warning: commands the tasks need are missing in this container: ${s.missing_commands.join(", ")}.`);
   else if (typeof s.student_ready === "string") notice(`Live races are unavailable: ${s.student_ready}. The replays still work.`);
-  else if (s.isolation && s.isolation.ok === false) notice(`Agent isolation failed its preflight: ${s.isolation.error}`);
+  else if (s.isolation && s.isolation.ok === false) notice(`Agent isolation failed its preflight: ${s.isolation.error}. Races refuse to start until it passes.`);
 }).catch(() => {});
 </script>
 </body>

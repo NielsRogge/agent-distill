@@ -10,11 +10,13 @@ import json
 import os
 import queue
 import re
+import secrets
+import shutil
 import socket
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -261,7 +263,16 @@ class Server:
 
 
 def _read_password(process: subprocess.Popen, deadline: float) -> str | None:
-    """The `server password ...` line of a 2.x server's stdout, or None once `deadline` passes or it exits.
+    """The `server password ...` line of a 2.x server's stdout, or None once `deadline` passes or it exits."""
+    return _read_stdout(process, deadline, lambda line: line.split()[-1].strip()
+                        if line.startswith("server password ") else None)  # fmt: skip
+
+
+LISTENING = re.compile(r"listening on (http://127\.0\.0\.1:\d+)")
+
+
+def _read_stdout(process: subprocess.Popen, deadline: float, pick: Callable[[str], str | None]) -> str | None:
+    """The first non-None `pick(line)` of the server's stdout, or None once `deadline` passes or it exits.
 
     A reader thread feeds the lines into a queue (and keeps draining stdout afterwards), so a server that prints
     nothing cannot block startup past the deadline.
@@ -285,8 +296,9 @@ def _read_password(process: subprocess.Popen, deadline: float) -> str | None:
                 continue
             if line is None:
                 return None
-            if line.startswith("server password "):
-                return line.split()[-1].strip()
+            found = pick(line)
+            if found is not None:
+                return found
         return None
     finally:
         done.set()  # the reader keeps draining stdout, discarding it
@@ -368,3 +380,138 @@ def stop_server(server: Server) -> None:
 
 def config_json(config: dict[str, Any]) -> str:
     return json.dumps(config)
+
+
+# --------------------------------------------------------------------------------------------------
+# One private 1.x server per episode (the race Space's isolation, `OpenCodeV1(isolate_episodes=True)`)
+# --------------------------------------------------------------------------------------------------
+
+
+def start_private_server(
+    executable: Path,
+    version: str,
+    workspace: Path,
+    env: dict[str, str],
+    *,
+    user: dict[str, Any] | None = None,
+    startup_timeout: float = 60,
+) -> Server:
+    """`opencode serve` (1.x) for one episode, started with the `subprocess` keyword arguments in `user` (the agent's
+    own UID, groups and umask), on a port it picks itself, behind HTTP basic auth.
+
+    - `--port 0`: the server binds a free port and prints it, and the URL is read from the server's own stdout, so
+      there is no window in which another local process (another agent) could take the port first and pose as it.
+    - A fresh random password (`OPENCODE_SERVER_PASSWORD`, which 1.2.4 enforces on every route, `/event` included):
+      another agent on the same host cannot drive this server, read its sessions or its event stream.
+
+    The password is in the server's environment, so the agent's own shells inherit it. It opens only this server,
+    which already runs as the agent's UID.
+    """
+    password = secrets.token_urlsafe(24)
+    env = {**env, "OPENCODE_SERVER_PASSWORD": password}
+    env.pop("OPENCODE_SERVER_USERNAME", None)  # the default user name, "opencode" (`Server.auth`)
+    with _STARTUP_LOCK:
+        process = subprocess.Popen(
+            [str(executable), "serve", "--hostname", "127.0.0.1", "--port", "0"],
+            cwd=str(workspace), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, start_new_session=True, **(user or {}),
+        )  # fmt: skip
+        server = Server("", version, workspace, process, password)
+        deadline = time.monotonic() + startup_timeout
+        try:
+            url = _read_stdout(process, deadline, lambda line: m.group(1) if (m := LISTENING.search(line)) else None)
+            if url is None:
+                status = process.poll()
+                reason = f"exited with status {status}" if status is not None else "printed no address in time"
+                raise HarnessError(f"OpenCode {reason} during startup")
+            server.url = url
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise HarnessError(f"OpenCode exited during startup with status {process.returncode}")
+                with suppress(httpx.HTTPError):
+                    if httpx.get(url + "/global/health", auth=server.auth, timeout=1).is_success:
+                        return server
+                time.sleep(0.1)
+            raise HarnessError(f"OpenCode did not become healthy within {startup_timeout:g} seconds")
+        except BaseException:
+            stop_server(server)
+            raise
+
+
+SHARED = "shared"  # next to the binary: the warmed cache and config-dependency template agents read
+_WARM_LOCK = threading.Lock()
+
+
+def warm_shared(executable: Path, version: str, plugins: list[str], *, timeout: float = 300) -> Path:
+    """A read-only OpenCode cache and config template for per-episode servers, filled once by this (the stage's) user.
+
+    On its first session, an OpenCode 1.x server writes its cache (`$XDG_CACHE_HOME/opencode`: the models.dev catalog,
+    the built-in auth plugin) and `bun install`s the plugin SDK into its config directory, from the npm registry; its
+    grep and glob tools download ripgrep 14.1.1 into its data directory unless `rg` is on the PATH. With one server per
+    episode that would happen in every episode. Instead, one throwaway server (no credentials, the same `plugin`
+    config as the episodes) fills `<binary folder>/shared/{cache,config,bin}` once; every episode's server then reads
+    the cache and ripgrep in place (they are this user's and read-only to agents) and starts from a copy of the config
+    template. Returns `<binary folder>/shared`.
+    """
+    root = executable.parent / SHARED
+    marker = root / ".warm"
+    with _WARM_LOCK:
+        if marker.exists():
+            return root
+        import tempfile
+
+        staging = Path(tempfile.mkdtemp(prefix=".shared-", dir=executable.parent))
+        try:
+            cache, config, state = staging / "cache", staging / "config", Path(tempfile.mkdtemp(prefix="oc-warm-"))
+            for path in (cache, config, state / "path"):
+                path.mkdir()
+            for tool in ("tar", "gzip"):  # what OpenCode unpacks ripgrep with; no `rg`, so that it fetches its own
+                if found := shutil.which(tool):
+                    (state / "path" / tool).symlink_to(found)
+            env = strip_credentials(dict(os.environ))
+            env["PATH"] = str(state / "path")
+            env.update(XDG_CACHE_HOME=str(cache), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(state / "data"),
+                       XDG_STATE_HOME=str(state / "state"))  # fmt: skip
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"plugin": plugins})
+            server = start_private_server(executable, version, state, env, startup_timeout=60)
+            try:  # the provider list loads the plugins: built-in ones into the cache, the SDK into the config dir
+                httpx.get(server.url + "/provider", auth=server.auth, timeout=timeout).raise_for_status()
+                # A text search makes the server fetch ripgrep (it finds nothing: the directory is empty).
+                httpx.get(server.url + "/find", params={"pattern": "x"}, auth=server.auth, timeout=timeout)
+                ripgrep = state / "data" / "opencode" / "bin" / "rg"
+                if ripgrep.is_file():
+                    (staging / "bin").mkdir()
+                    shutil.copy2(ripgrep, staging / "bin" / "rg")
+            finally:
+                stop_server(server)
+                shutil.rmtree(state, ignore_errors=True)
+            if not (cache / "opencode" / "version").is_file():
+                raise HarnessError(f"warming OpenCode {version} left no cache in {cache}")
+            shutil.rmtree(config / "cache", ignore_errors=True)  # bun's download cache: not needed by the episodes
+            (staging / ".warm").write_text(version + "\n")
+            if root.exists():
+                shutil.rmtree(root)
+            staging.rename(root)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+    return root
+
+
+def episode_dirs(shared: Path, workspace: Path, home: Path) -> dict[str, str]:
+    """XDG directories of one episode's private server, as in the shared server's layout (`xdg_dirs`: data, config
+    and state under the workspace, where the agent saw them in every published episode): the config directory
+    starts as a copy of the warmed template, the data directory's `bin/rg` is a link to the shared ripgrep (used
+    only when `rg` is not on the PATH); the cache is `home/.cache`, whose `opencode` entry is a link to the shared,
+    read-only cache (the agent's other tools keep a writable cache)."""
+    dirs = xdg_dirs(workspace)
+    template = shared / "config"
+    if template.is_dir():
+        shutil.copytree(template, dirs["XDG_CONFIG_HOME"], symlinks=True)
+    if (shared / "bin" / "rg").is_file():
+        bin_dir = Path(dirs["XDG_DATA_HOME"]) / "opencode" / "bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "rg").symlink_to(shared / "bin" / "rg")
+    (home / ".cache").mkdir(parents=True, exist_ok=True)
+    (home / ".cache" / "opencode").symlink_to(shared / "cache" / "opencode")
+    return {**dirs, "XDG_CACHE_HOME": str(home / ".cache")}
